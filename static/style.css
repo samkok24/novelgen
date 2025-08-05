@@ -1,0 +1,206 @@
+/* 커스텀 스타일 */
+
+/* 스크롤바 스타일링 */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #888;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #555;
+}
+
+/* 로딩 애니메이션 */
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
+.loading {
+    animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* 회차 텍스트 스타일 */
+#chapter-content {
+    font-family: 'Noto Sans KR', sans-serif;
+    line-height: 1.8;
+    color: #374151;
+}
+
+#chapter-content p {
+    margin-bottom: 1em;
+}
+
+/* 디버그 로그 스타일 */
+#debug-log {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+/* 진행 바 애니메이션 */
+#progress-bar {
+    transition: width 0.3s ease-in-out;
+}
+
+/* 단계 상태 호버 효과 */
+#steps-status > div:hover {
+    transform: translateX(2px);
+    transition: transform 0.2s;
+}
+
+/* 알림 애니메이션 */
+.notification-enter {
+    animation: slideIn 0.3s ease-out forwards;
+}
+
+@keyframes slideIn {
+    from {
+        transform: translateX(100%);
+        opacity: 0;
+    }
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+/* 버튼 포커스 스타일 */
+button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+}
+
+/* 댓글 섹션 스타일 */
+#comments-section > div {
+    transition: background-color 0.2s;
+}
+
+#comments-section > div:hover {
+    background-color: #f3f4f6;
+}
+
+/* 회차 목록 항목 */
+#chapter-list > div {
+    transition: all 0.2s;
+}
+
+#chapter-list > div:hover {
+    background-color: #e5e7eb;
+    transform: translateX(2px);
+}
+
+/* 회차 목록 텍스트 (그라디오 스타일) */
+#chapter-list-text {
+    background-color: #f9fafb;
+    border: 1px solid #e5e7eb;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+#chapter-list-text pre {
+    margin: 0;
+    padding: 0;
+    font-size: 0.875rem;
+    color: #374151;
+}
+
+/* 드롭다운 스타일 */
+#chapter-select {
+    font-size: 0.875rem;
+}
+
+/* 작은 버튼들 호버 효과 */
+#download-chapter-btn:not(:disabled):hover,
+#clear-list-btn:not(:disabled):hover,
+#export-all-btn:not(:disabled):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    transition: all 0.2s;
+}
+
+/* 연결 상태 표시 */
+#connection-status span.bg-green-400 {
+    animation: pulse 2s infinite;
+}
+
+/* 배치 회차 카드 애니메이션 */
+#batch-chapters-grid > div {
+    transition: all 0.3s ease;
+}
+
+#batch-chapters-grid > div:hover {
+    transform: scale(1.05);
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+/* 생성 중 애니메이션 */
+.animate-pulse {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* 배치 크기 버튼 선택 효과 */
+.batch-size-btn {
+    transition: all 0.2s ease;
+}
+
+.batch-size-btn:hover:not(.bg-blue-600) {
+    background-color: #f3f4f6;
+}
+
+.batch-size-btn.bg-blue-600 {
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+/* 중지 버튼 스타일 */
+#stop-btn, #stop-regen-btn {
+    transition: all 0.2s ease;
+    background: linear-gradient(45deg, #dc2626, #ef4444);
+}
+
+#stop-btn:hover, #stop-regen-btn:hover {
+    background: linear-gradient(45deg, #b91c1c, #dc2626);
+    transform: scale(1.05);
+    box-shadow: 0 4px 8px rgba(220, 38, 38, 0.3);
+}
+
+#stop-btn:active, #stop-regen-btn:active {
+    transform: scale(0.95);
+}
+
+/* 중지 버튼 표시/숨김 애니메이션 */
+#stop-btn.hidden, #stop-regen-btn.hidden {
+    opacity: 0;
+    transform: scale(0.8);
+    transition: all 0.3s ease;
+}
+
+/* 버튼 컨테이너 플렉스 스타일 */
+.flex.space-x-2 button {
+    transition: all 0.2s ease;
+}
+
+/* 프린트 스타일 */
+@media print {
+    .no-print {
+        display: none !important;
+    }
+    
+    #chapter-content {
+        max-height: none !important;
+        overflow: visible !important;
+    }
+}

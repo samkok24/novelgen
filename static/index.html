@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 웹소설 생성기</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="bg-gray-50">
+    <div id="app" class="min-h-screen">
+        <!-- 헤더 -->
+        <header class="bg-white shadow-sm border-b">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex justify-between items-center py-4">
+                    <h1 class="text-2xl font-bold text-gray-900">
+                        🎭 AI 웹소설 생성기
+                    </h1>
+                    <div class="flex items-center space-x-4">
+                        <span id="connection-status" class="text-sm text-gray-500">
+                            <span class="inline-block w-2 h-2 bg-gray-400 rounded-full mr-1"></span>
+                            연결 대기중...
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- 메인 컨텐츠 -->
+        <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                <!-- 왼쪽: 입력 폼 -->
+                <div class="lg:col-span-1 space-y-6">
+                    <!-- AI 프로바이더 선택 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">🤖 AI 모델 선택</h2>
+                        
+                        <!-- 프로바이더 라디오 버튼 -->
+                        <div class="mb-4">
+                            <div class="space-y-2">
+                                <label class="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                                    <input type="radio" name="ai-provider" value="anthropic" class="mr-3" checked>
+                                    <div class="flex-1">
+                                        <div class="font-medium text-gray-900">🎨 Anthropic Claude</div>
+                                        <div class="text-sm text-gray-500">웹소설 전문 - 창의적이고 감정적인 스토리텔링</div>
+                                    </div>
+                                </label>
+                                
+                                <label class="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                                    <input type="radio" name="ai-provider" value="openai" class="mr-3">
+                                    <div class="flex-1">
+                                        <div class="font-medium text-gray-900">🔥 OpenAI GPT-4.1</div>
+                                        <div class="text-sm text-gray-500">웹소설 전문 - 논리적이고 구조적인 전개</div>
+                                    </div>
+                                </label>
+                                
+                                <label class="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                                    <input type="radio" name="ai-provider" value="google" class="mr-3">
+                                    <div class="flex-1">
+                                        <div class="font-medium text-gray-900">💎 Google Gemini 2.5 Pro</div>
+                                        <div class="text-sm text-gray-500">웹소설 전문 - 다양한 시도와 실험적 전개</div>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+                        <input type="hidden" id="selected-model" value="anthropic:claude-3-7-sonnet-latest">
+                    </div>
+
+                    <!-- 작품 설정 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">📝 작품 설정</h2>
+                        
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    작품 컨셉
+                                </label>
+                                <textarea id="concept-input" rows="5" 
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    placeholder="장르, 배경, 주인공, 주요 갈등 등을 자유롭게 입력하세요..."></textarea>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    이전 회차 요약 (선택)
+                                </label>
+                                <textarea id="prev-summary" rows="3" 
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    placeholder="이전 회차의 주요 내용을 요약해서 입력하면 연속성이 유지됩니다..."></textarea>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    생성할 회차 개수
+                                </label>
+                                <div class="grid grid-cols-4 gap-2 mb-3">
+                                    <button type="button" class="batch-size-btn px-3 py-2 border border-gray-300 rounded-md hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" data-count="1">1개</button>
+                                    <button type="button" class="batch-size-btn px-3 py-2 border border-gray-300 rounded-md hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" data-count="5">5개</button>
+                                    <button type="button" class="batch-size-btn px-3 py-2 border border-gray-300 rounded-md hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" data-count="10">10개</button>
+                                    <button type="button" class="batch-size-btn px-3 py-2 border border-gray-300 rounded-md hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" data-count="custom">직접입력</button>
+                                </div>
+                                <div id="custom-batch-input" class="hidden mb-3">
+                                    <input type="number" id="custom-batch-size" min="1" max="50" value="20" placeholder="생성할 개수"
+                                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                </div>
+                                <div class="bg-blue-50 p-3 rounded-md">
+                                    <p class="text-sm text-blue-800">
+                                        <span id="batch-info">1개 회차</span>를 생성합니다.
+                                        <span id="time-estimate" class="block text-xs mt-1">예상 시간: 약 2-3분</span>
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="mt-4">
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    시작 회차 번호
+                                </label>
+                                <input type="number" id="start-chapter-num" min="1" max="200" value="1"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <p class="text-xs text-gray-500 mt-1">
+                                    예: 1을 입력하고 5개 생성 → 1화~5화 생성
+                                </p>
+                            </div>
+                        </div>
+
+                        <div class="flex space-x-2 mt-6">
+                            <button id="generate-btn" 
+                                class="flex-1 bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-400 disabled:cursor-not-allowed">
+                                🚀 생성 시작
+                            </button>
+                            <button id="stop-btn" 
+                                class="hidden w-20 bg-red-600 text-white py-2 px-3 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500">
+                                🛑 중지
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 생성된 회차 목록 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <div class="flex justify-between items-center mb-4">
+                            <h2 class="text-lg font-semibold">📚 생성된 회차 목록</h2>
+                            <span id="chapter-count" class="text-sm text-gray-600">0개</span>
+                        </div>
+                        
+                        <!-- 회차 목록 텍스트 -->
+                        <div id="chapter-list-text" class="bg-gray-50 p-3 rounded mb-4 max-h-48 overflow-y-auto">
+                            <p class="text-gray-500 text-sm">아직 생성된 회차가 없습니다.</p>
+                        </div>
+                        
+                        <!-- 회차 선택 드롭다운 -->
+                        <div class="space-y-3">
+                            <select id="chapter-select" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" disabled>
+                                <option value="">회차를 선택하세요</option>
+                            </select>
+                            
+                            <!-- 개별 다운로드 버튼 -->
+                            <button id="download-chapter-btn" disabled
+                                class="w-full bg-gray-100 text-gray-700 py-2 px-4 rounded-md hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-gray-500 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed text-sm">
+                                💾 선택한 회차 다운로드
+                            </button>
+                            
+                            <!-- 목록 관리 버튼들 -->
+                            <div class="grid grid-cols-2 gap-2">
+                                <button id="clear-list-btn" disabled
+                                    class="bg-red-100 text-red-700 py-2 px-4 rounded-md hover:bg-red-200 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed text-sm">
+                                    🗑️ 목록 초기화
+                                </button>
+                                <button id="export-all-btn" disabled
+                                    class="bg-blue-100 text-blue-700 py-2 px-4 rounded-md hover:bg-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed text-sm">
+                                    📦 전체 다운로드
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 가운데: 결과 및 피드백 -->
+                <div class="lg:col-span-1 space-y-6">
+                    <!-- 생성된 회차 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <div class="flex justify-between items-center mb-4">
+                            <h2 class="text-lg font-semibold">📖 생성된 회차</h2>
+                            <div class="flex gap-2">
+                                <button id="copy-btn" class="text-sm text-blue-600 hover:text-blue-800">
+                                    📋 복사
+                                </button>
+                                <button id="download-current-btn" class="text-sm text-green-600 hover:text-green-800">
+                                    💾 다운로드
+                                </button>
+                            </div>
+                        </div>
+                        <div id="chapter-content" class="prose prose-sm max-w-none h-96 overflow-y-auto">
+                            <p class="text-gray-500">회차가 여기에 표시됩니다...</p>
+                        </div>
+                    </div>
+
+                    <!-- 피드백 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">✏️ 피드백</h2>
+                        <textarea id="feedback-input" rows="3" 
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            placeholder="생성된 회차에 대한 수정 요청이나 피드백을 입력하세요..."></textarea>
+                        <div class="flex space-x-2 mt-4">
+                            <button id="regenerate-btn" 
+                                class="flex-1 bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:bg-gray-400 disabled:cursor-not-allowed">
+                                🔄 재생성
+                            </button>
+                            <button id="stop-regen-btn" 
+                                class="hidden w-16 bg-red-600 text-white py-2 px-3 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500">
+                                🛑
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 예상 댓글 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">💬 예상 댓글</h2>
+                        <div id="comments-section" class="space-y-3 max-h-64 overflow-y-auto">
+                            <p class="text-gray-500 text-sm">댓글이 여기에 표시됩니다...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 오른쪽: 진행 상황 -->
+                <div class="lg:col-span-1 space-y-6">
+                    <!-- 진행 상황 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">⏳ 진행 상황</h2>
+                        
+                        <div class="mb-6">
+                            <div class="flex justify-between text-sm text-gray-600 mb-2">
+                                <span id="status-message">대기 중...</span>
+                                <span id="progress-percent">0%</span>
+                            </div>
+                            <div class="w-full bg-gray-200 rounded-full h-2">
+                                <div id="progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                            </div>
+                            <div class="flex justify-between text-xs text-gray-500 mt-2">
+                                <span>경과: <span id="elapsed-time">0초</span></span>
+                                <span>예상 남은 시간: <span id="remaining-time">-</span></span>
+                            </div>
+                        </div>
+
+                        <!-- 연속 생성 상태 (여러 회차) -->
+                        <div id="batch-generation-status" class="hidden space-y-2">
+                            <h3 class="text-sm font-medium text-gray-700">회차별 생성 상태</h3>
+                            <div id="batch-chapters-grid" class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto">
+                                <!-- 동적으로 생성됨 -->
+                            </div>
+                        </div>
+
+                        <!-- 단계별 상태 (단일 회차) -->
+                        <div id="single-generation-status" class="space-y-2">
+                            <h3 class="text-sm font-medium text-gray-700">단계별 진행 상황</h3>
+                            <div id="steps-status" class="space-y-1 max-h-96 overflow-y-auto">
+                                <!-- 동적으로 생성됨 -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 디버그 로그 -->
+                    <div class="bg-white rounded-lg shadow p-6">
+                        <h2 class="text-lg font-semibold mb-4">🔍 디버그 로그</h2>
+                        <div id="debug-log" class="text-xs font-mono bg-gray-900 text-gray-100 p-3 rounded h-48 overflow-y-auto">
+                            <div>시스템 준비 중...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
