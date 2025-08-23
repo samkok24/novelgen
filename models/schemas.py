@@ -15,6 +15,7 @@ class GenerateRequest(BaseModel):
     prev_summary: Optional[str] = Field(None, description="이전 회차 요약")
     feedback: Optional[str] = Field(None, description="재생성 시 피드백")
     is_regeneration: bool = Field(False, description="재생성 모드 여부")
+    temperatures: Optional[Dict[str, float]] = Field(None, description="단계별 temperature 오버라이드")
 
 
 class ChapterInfo(BaseModel):

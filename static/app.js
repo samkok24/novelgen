@@ -1,810 +1,1760 @@
-// WebSocket 연결 및 상태 관리
-let ws = null;
-let clientId = null;
-let isGenerating = false;
-let chapterList = [];
-
-// 연속 생성 관련 상태
-let batchGenerationMode = false;
-let batchChapters = [];
-let currentBatchIndex = 0;
-let batchSize = 1;
-
-// 중지 요청 플래그
-let stopRequested = false;
-
-// 회차 요약 저장
-let chapterSummaries = {};
-
-// 로컬 스토리지 키
-const STORAGE_KEY = 'webnovel_chapters';
-const SUMMARIES_STORAGE_KEY = 'webnovel_summaries';
-
-// DOM 요소들
-const elements = {
-    connectionStatus: document.getElementById('connection-status'),
-    modelSelect: document.getElementById('model-select'),
-    providerRadios: document.querySelectorAll('input[name="ai-provider"]'),
-    conceptInput: document.getElementById('concept-input'),
-    prevSummary: document.getElementById('prev-summary'),
-    // chapterNum: document.getElementById('chapter-num'), // 제거됨
-    generateBtn: document.getElementById('generate-btn'),
-    regenerateBtn: document.getElementById('regenerate-btn'),
-    feedbackInput: document.getElementById('feedback-input'),
-    chapterContent: document.getElementById('chapter-content'),
-    commentsSection: document.getElementById('comments-section'),
-    chapterListDiv: document.getElementById('chapter-list'),
-    chapterListText: document.getElementById('chapter-list-text'),
-    chapterSelect: document.getElementById('chapter-select'),
-    chapterCount: document.getElementById('chapter-count'),
-    downloadChapterBtn: document.getElementById('download-chapter-btn'),
-    clearListBtn: document.getElementById('clear-list-btn'),
-    exportAllBtn: document.getElementById('export-all-btn'),
-    copyBtn: document.getElementById('copy-btn'),
-    downloadCurrentBtn: document.getElementById('download-current-btn'),
-    progressBar: document.getElementById('progress-bar'),
-    progressPercent: document.getElementById('progress-percent'),
-    statusMessage: document.getElementById('status-message'),
-    elapsedTime: document.getElementById('elapsed-time'),
-    remainingTime: document.getElementById('remaining-time'),
-    stepsStatus: document.getElementById('steps-status'),
-    debugLog: document.getElementById('debug-log'),
-    // 연속 생성 관련 요소
-    startChapterNum: document.getElementById('start-chapter-num'),
-    customBatchSize: document.getElementById('custom-batch-size'),
-    customBatchInput: document.getElementById('custom-batch-input'),
-    batchInfo: document.getElementById('batch-info'),
-    timeEstimate: document.getElementById('time-estimate'),
-    batchGenerationStatus: document.getElementById('batch-generation-status'),
-    singleGenerationStatus: document.getElementById('single-generation-status'),
-    batchChaptersGrid: document.getElementById('batch-chapters-grid'),
-    // 중지 버튼들
-    stopBtn: document.getElementById('stop-btn'),
-    stopRegenBtn: document.getElementById('stop-regen-btn')
+// 전역 상태 관리
+const state = {
+    ws: null,
+    clientId: null,
+    isGenerating: false,
+    chapters: new Map(),
+    currentChapter: null,
+    selectedModel: 'anthropic:claude-opus-4-1-20250805',
+    generationStartTime: null,
+    currentStep: null,
+    totalSteps: 17,
+    completedChapters: 0,
+    totalChapters: 0,
+    ui: { dense: false, query: '', sort: 'number_asc' },
+    startChapter: null,
+    endChapter: null,
+    currentRunId: null
 };
 
+// DOM 요소
+const elements = {};
+
 // 초기화
-document.addEventListener('DOMContentLoaded', async () => {
-    clientId = generateClientId();
-    await loadModels();
-    connectWebSocket();
-    setupEventListeners();
-    loadChaptersFromStorage();
-    loadSummariesFromStorage();
+document.addEventListener('DOMContentLoaded', () => {
+    cacheElements();
+    initializeApp();
+});
+
+// DOM 요소 캐싱
+function cacheElements() {
+    // 연결 상태
+    elements.connectionStatus = document.getElementById('connection-status');
     
-    // 초기 배치 정보 설정
-    updateBatchInfo();
-    // 첫 번째 버튼 활성화
-    const firstBtn = document.querySelector('.batch-size-btn[data-count="1"]');
-    if (firstBtn) {
-        firstBtn.click();
+    // 회차 목록
+    elements.chapterList = document.getElementById('chapter-list');
+    if (!elements.chapterList) {
+        console.error('❌ chapter-list 요소를 찾을 수 없습니다!');
+    } else {
+        console.log('✅ chapter-list 요소 찾음:', elements.chapterList);
     }
     
-    log('시스템 초기화 완료');
-});
+    elements.runSelect = document.getElementById('run-select');
+    elements.chapterSearch = document.getElementById('chapter-search');
+    elements.runCreateBtn = document.getElementById('run-create-btn');
+    elements.chapterSort = document.getElementById('chapter-sort');
+    elements.chapterSort = document.getElementById('chapter-sort');
+    elements.densityToggle = document.getElementById('density-toggle');
+    elements.downloadAllBtn = document.getElementById('download-all-btn');
+    elements.clearAllBtn = document.getElementById('clear-all-btn');
+    
+    // 뷰어
+    elements.viewerTitle = document.getElementById('viewer-title');
+    elements.viewerActions = document.getElementById('viewer-actions');
+    elements.chapterContent = document.getElementById('chapter-content');
+    elements.editor = document.getElementById('editor');
+    elements.saveBtn = document.getElementById('save-btn');
+    elements.charCount = document.getElementById('char-count');
+    elements.commentsPanel = document.getElementById('comments-panel');
+    elements.commentsList = document.getElementById('comments-list');
+    
+    // 생성 컨트롤
+    elements.conceptInput = document.getElementById('concept-input');
+    elements.startChapter = document.getElementById('start-chapter');
+    elements.endChapter = document.getElementById('end-chapter');
+    elements.selectedModel = document.getElementById('selected-model');
+    elements.generateBtn = document.getElementById('generate-btn');
+    elements.stopBtn = document.getElementById('stop-btn');
+    // temperature UI
+    elements.tempToggle = document.getElementById('temp-toggle');
+    elements.tempToggleIcon = document.getElementById('temp-toggle-icon');
+    elements.tempPanel = document.getElementById('temp-panel');
+    elements.tempSliders = document.getElementById('temp-sliders');
+    elements.tempResetBtn = document.getElementById('temp-reset-btn');
+    
+    // 진행 상황
+    elements.generationProgress = document.getElementById('generation-progress');
+    elements.overallStatus = document.getElementById('overall-status');
+    elements.overallPercent = document.getElementById('overall-percent');
+    elements.overallProgressBar = document.getElementById('overall-progress-bar');
+    elements.currentStep = document.getElementById('current-step');
+    elements.stepPercent = document.getElementById('step-percent');
+    elements.stepProgressBar = document.getElementById('step-progress-bar');
+    elements.generationLog = document.getElementById('generation-log');
+    
+    // 단계 결과 패널
+    elements.stagePanel = document.getElementById('stage-panel');
+    elements.stageList = document.getElementById('stage-list');
+    elements.stageFilter = document.getElementById('stage-filter');
+    elements.stageSort = document.getElementById('stage-sort');
+    
+    // 작품 정보
+    elements.novelInfo = document.getElementById('novel-info');
+    elements.novelTitle = document.getElementById('novel-title');
+    elements.novelSummary = document.getElementById('novel-summary');
+    // 메타 전용 패널
+    elements.metaPanel = document.getElementById('meta-panel');
+    elements.metaTitle = document.getElementById('meta-title');
+    elements.metaDesc = document.getElementById('meta-desc');
+    elements.metaRetry = document.getElementById('meta-retry-btn');
+
+    elements.narrationOptions = document.getElementById('narration-options');
+    elements.promptModeOptions = document.getElementById('prompt-mode-options');
+}
+
+// 앱 초기화
+async function initializeApp() {
+    state.clientId = generateClientId();
+    connectWebSocket();
+    loadSavedChapters();
+    loadRunsAndPopulateSelect();
+    setupEventListeners();
+    updateModelSelect();
+    setupEditor();
+    setupStagePanel();
+    // 서버 기본 temperature 먼저 로드 후 UI 구성
+    await fetchDefaultTemperatures();
+    buildTemperatureUI();
+    // 초기 세션의 서술시점/프롬프트 모드 UI 반영
+    setNarrationMode(getNarrationMode());
+    setPromptMode(getPromptMode());
+}
+
+// 서버 기본 temperature(Single Source) - 런타임에 API로 채움
+let DEFAULT_TEMPS = {};
+let currentTemps = {};
+
+// 서버에서 기본 temperature 불러오기
+async function fetchDefaultTemperatures() {
+    try {
+        const res = await fetch('/api/temperatures');
+        if (!res.ok) throw new Error('failed');
+        const data = await res.json();
+        // main.py는 {defaults: TEMPERATURE_SETTINGS}
+        const defaults = data && (data.defaults || data.temperatures) || {};
+        DEFAULT_TEMPS = { ...defaults };
+        // 현재 선택된 세션의 저장값이 없다면 서버 기본값으로 초기화
+        if (!state.currentRunId) {
+            currentTemps = { ...DEFAULT_TEMPS };
+        }
+        console.log('✅ 서버 기본 temperature 로드:', DEFAULT_TEMPS);
+    } catch (e) {
+        console.warn('⚠️ 기본 temperature 로드 실패. UI는 임시값으로 표시됩니다.');
+        // 실패 시에도 UI가 렌더되도록 currentTemps 미니멀 초기화 유지
+        if (!currentTemps || Object.keys(currentTemps).length === 0) {
+            currentTemps = { ...DEFAULT_TEMPS };
+        }
+    }
+}
+
+function buildTemperatureUI() {
+    if (!elements.tempSliders) return;
+    const order = [
+        ['concept_refiner','컨셉 정리'],
+        ['world_builder','세계관 설계'],
+        ['character_designer','캐릭터 설계'],
+        ['long_plot_planner','장기 플롯'],
+        ['episode_planner','에피소드 계획'],
+        ['scene_designer','장면 설계'],
+        ['pacing_controller','템포 조절'],
+        ['chapter_writer','회차 작성'],
+        ['continuity_checker','연결성 검사'],
+        ['setting_guard','설정 검사'],
+        ['format_checker','포맷 검사'],
+        ['foreshadowing_manager','복선 관리'],
+        ['orchestrator','통합 검토'],
+        ['chapter_summarizer','회차 요약']
+    ];
+    // 메타데이터(제목/소개) 전용 슬라이더 키 추가
+    const extendedOrder = [...order, ['metadata_generator','제목/소개 생성']];
+    elements.tempSliders.innerHTML = extendedOrder.map(([key,label]) => {
+        const val = (currentTemps[key] ?? 0.5);
+        return `
+        <div>
+            <div class="flex justify-between text-xs mb-1">
+                <span>${label}</span>
+                <span id="temp-val-${key}">${val.toFixed(2)}</span>
+            </div>
+            <input type="range" min="0" max="1" step="0.05" value="${val}" data-temp-key="${key}" class="w-full">
+        </div>`;
+    }).join('');
+
+    // 토글 이벤트
+    if (elements.tempToggle) elements.tempToggle.addEventListener('click', () => {
+        const hidden = elements.tempPanel.classList.contains('hidden');
+        if (hidden) {
+            elements.tempPanel.classList.remove('hidden');
+            if (elements.tempToggleIcon) elements.tempToggleIcon.textContent = '▼';
+        } else {
+            elements.tempPanel.classList.add('hidden');
+            if (elements.tempToggleIcon) elements.tempToggleIcon.textContent = '▶';
+        }
+    });
+
+    // 슬라이더 바인딩
+    elements.tempSliders.querySelectorAll('input[type="range"]').forEach(input => {
+        input.addEventListener('input', (e) => {
+            const key = e.target.dataset.tempKey;
+            const v = parseFloat(e.target.value);
+            currentTemps[key] = v;
+            const label = document.getElementById(`temp-val-${key}`);
+            if (label) label.textContent = v.toFixed(2);
+            // 런 단위 저장
+            saveRunTemperatures(state.currentRunId);
+        });
+    });
+
+    // 기본값 초기화 버튼
+    if (elements.tempResetBtn) {
+        elements.tempResetBtn.onclick = () => {
+            currentTemps = { ...DEFAULT_TEMPS };
+            applyCurrentTempsToUI();
+            saveRunTemperatures(state.currentRunId);
+            showToast('temperature가 기본값으로 초기화되었습니다', 'info');
+        };
+    }
+}
+
+// --- 단계 결과 저장소 및 렌더링 ---
+const STAGE_STORAGE_KEY = 'webnovel_stage_results';
+
+function getStageStore() {
+    const raw = localStorage.getItem(STAGE_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+}
+
+function saveStageStore(store) {
+    localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify(store));
+}
+
+function pushStageEntry({ runId, chapter, step, title, content, timestamp }) {
+    if (!runId) return;
+    const store = getStageStore();
+    if (!store[runId]) store[runId] = {};
+    const chKey = String(chapter || 0);
+    if (!store[runId][chKey]) store[runId][chKey] = [];
+    store[runId][chKey].push({ step, title, content, timestamp: timestamp || Date.now() });
+    saveStageStore(store);
+}
+
+function setupStagePanel() {
+    // 이벤트
+    if (elements.stageFilter) elements.stageFilter.addEventListener('change', renderStagePanel);
+    if (elements.stageSort) elements.stageSort.addEventListener('change', renderStagePanel);
+    renderStagePanel();
+}
+
+function renderStagePanel() {
+    if (!elements.stageList) return;
+    const store = getStageStore();
+    const runId = state.currentRunId;
+    const filter = elements.stageFilter ? elements.stageFilter.value : 'current';
+    const sort = elements.stageSort ? elements.stageSort.value : 'recent';
+    
+    let entries = [];
+    if (runId && store[runId]) {
+        const byChapter = store[runId];
+        const targetChapters = (filter === 'current' && state.currentChapter) ? [String(state.currentChapter)] : Object.keys(byChapter);
+        targetChapters.forEach(chKey => {
+            (byChapter[chKey] || []).forEach(item => {
+                entries.push({ chapter: parseInt(chKey), ...item });
+            });
+        });
+    }
+    
+    // 정렬
+    entries.sort((a, b) => sort === 'recent' ? (b.timestamp - a.timestamp) : (a.timestamp - b.timestamp));
+    
+    // 렌더
+    if (entries.length === 0) {
+        elements.stageList.innerHTML = '<div class="text-center text-gray-400 py-8 text-sm">단계 결과가 없습니다</div>';
+        return;
+    }
+    elements.stageList.innerHTML = entries.map(e => {
+        const time = new Date(e.timestamp).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        return `
+        <div class="stage-item">
+            <div class="stage-item-header">
+                <div class="stage-item-title">[제${e.chapter}화] ${escapeHtml(e.title || e.step || '')}</div>
+                <div class="stage-item-meta">${time}</div>
+            </div>
+            <div class="stage-item-body">${escapeHtml((e.content || '').toString())}</div>
+        </div>`;
+    }).join('');
+}
+
+function escapeHtml(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;')
+        .replace(/\n/g, '<br>');
+}
 
 // 클라이언트 ID 생성
 function generateClientId() {
     return 'client_' + Math.random().toString(36).substr(2, 9);
 }
 
-// 모델 목록 로드
-async function loadModels() {
-    try {
-        const response = await fetch('/api/models');
-        const data = await response.json();
-        
-        // 전체 모델 데이터 저장
-        window.modelData = data;
-        
-        // 기본으로 Anthropic 모델 로드
-        updateModelSelect('anthropic');
-        
-        log('모델 목록 로드 완룼');
-    } catch (error) {
-        log('모델 로드 실패: ' + error.message, 'error');
-    }
-}
-
-// 프로바이더에 따른 모델 선택 업데이트
-function updateModelSelect(provider) {
-    if (!window.modelData || !window.modelData.providers) {
-        return;
-    }
-    
-    const providerModels = window.modelData.providers[provider] || {};
-    
-    elements.modelSelect.innerHTML = '';
-    Object.entries(providerModels).forEach(([name, modelId]) => {
-        const option = document.createElement('option');
-        option.value = `${provider}:${modelId}`;
-        option.textContent = name;
-        elements.modelSelect.appendChild(option);
-    });
-    
-    // 기본값 설정
-    if (elements.modelSelect.options.length > 0) {
-        elements.modelSelect.selectedIndex = 0;
-    }
-    
-    log(`${provider} 모델 로드 완료`);
-}
-
 // WebSocket 연결
 function connectWebSocket() {
-    const wsUrl = `ws://${window.location.host}/ws/${clientId}`;
-    ws = new WebSocket(wsUrl);
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/ws/${state.clientId}`;
     
-    ws.onopen = () => {
-        updateConnectionStatus(true);
-        log('WebSocket 연결 성공');
+    state.ws = new WebSocket(wsUrl);
+    
+    state.ws.onopen = () => {
+        console.log('WebSocket 연결됨');
+        updateConnectionStatus('연결됨', 'online');
+        checkPendingTasks();
+    };
+    
+    state.ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        console.log('🌐 WebSocket 메시지 수신:', data.type, data);  // 디버그용
+        handleWebSocketMessage(data);
+    };
+    
+    state.ws.onclose = () => {
+        console.log('WebSocket 연결 끊김');
+        updateConnectionStatus('연결 끊김', 'offline');
         
-        // 주기적 핑 전송
-        setInterval(() => {
-            if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: 'ping' }));
-            }
-        }, 30000);
-    };
-    
-    ws.onmessage = (event) => {
-        const message = JSON.parse(event.data);
-        handleWebSocketMessage(message);
-    };
-    
-    ws.onclose = () => {
-        updateConnectionStatus(false);
-        log('WebSocket 연결 종료', 'error');
+        // 생성 중이었다면 백그라운드 작업 상태 확인
+        if (state.isGenerating) {
+            setTimeout(checkPendingTasks, 2000);
+        }
         
         // 재연결 시도
         setTimeout(connectWebSocket, 3000);
     };
     
-    ws.onerror = (error) => {
-        log('WebSocket 오류: ' + error, 'error');
+    state.ws.onerror = (error) => {
+        console.error('WebSocket 오류:', error);
+        updateConnectionStatus('연결 오류', 'offline');
     };
 }
 
+// 연결 상태 업데이트
+function updateConnectionStatus(text, status) {
+    const statusEl = elements.connectionStatus;
+    const indicator = statusEl.querySelector('span');
+    
+    statusEl.lastChild.textContent = text;
+    indicator.className = `inline-block w-2 h-2 rounded-full mr-1 connection-${status}`;
+}
+
 // WebSocket 메시지 처리
-function handleWebSocketMessage(message) {
-    switch (message.type) {
+function handleWebSocketMessage(data) {
+    console.log('🔄 WebSocket 메시지 처리:', data.type);  // 디버그용
+    switch (data.type) {
         case 'progress':
-            updateProgress(message.payload);
+            updateProgress(data);
             break;
-        case 'complete':
-            handleComplete(message.payload);
+            
+        case 'step_complete':
+            updateStepComplete(data);
             break;
+            
+        case 'chapter_complete':
+            handleChapterComplete(data);
+            break;
+        
+        case 'chapter_draft':
+            handleChapterDraft(data);
+            break;
+            
+        case 'batch_complete':
+            handleBatchComplete(data);
+            break;
+        case 'metadata_generated':
+            handleMetadataGenerated(data.payload);
+            break;
+            
         case 'error':
-            handleError(message.payload);
+            handleError(data);
             break;
-        case 'pong':
-            // 핑 응답 (무시)
-            break;
+            
         case 'stopped':
-            handleStopped(message.payload);
+            handleStopped();
             break;
-    }
-}
-
-// 진행 상황 업데이트
-function updateProgress(status) {
-    // 진행률 업데이트
-    elements.progressBar.style.width = status.progress_percent + '%';
-    elements.progressPercent.textContent = status.progress_percent + '%';
-    elements.statusMessage.textContent = status.status_message;
-    
-    // 시간 정보 업데이트
-    elements.elapsedTime.textContent = formatTime(status.elapsed_time);
-    elements.remainingTime.textContent = formatTime(status.estimated_remaining);
-    
-    // 단계별 상태 업데이트
-    updateStepsStatus(status.steps);
-    
-    // 생성 중인 텍스트가 있으면 표시
-    if (status.chapter_text) {
-        elements.chapterContent.innerHTML = formatChapterText(status.chapter_text);
-    }
-}
-
-// 단계별 상태 업데이트
-function updateStepsStatus(steps) {
-    elements.stepsStatus.innerHTML = '';
-    
-    steps.forEach((step, idx) => {
-        const stepDiv = document.createElement('div');
-        stepDiv.className = 'flex items-center justify-between p-2 rounded text-sm';
-        
-        // 상태에 따른 스타일
-        if (step.status === 'completed') {
-            stepDiv.className += ' bg-green-50';
-        } else if (step.status === 'running') {
-            stepDiv.className += ' bg-blue-50';
-        } else if (step.status === 'error') {
-            stepDiv.className += ' bg-red-50';
-        } else {
-            stepDiv.className += ' bg-gray-50';
-        }
-        
-        // 아이콘 선택
-        let icon = '⏳';
-        if (step.status === 'completed') icon = '✅';
-        else if (step.status === 'running') icon = '🔄';
-        else if (step.status === 'error') icon = '❌';
-        else if (step.status === 'skipped') icon = '⏭️';
-        
-        stepDiv.innerHTML = `
-            <span class="flex items-center">
-                <span class="mr-2">${icon}</span>
-                <span>${step.step_name}</span>
-            </span>
-            <span class="text-xs text-gray-500">${step.elapsed_time ? formatTime(step.elapsed_time) : '-'}</span>
-        `;
-        
-        elements.stepsStatus.appendChild(stepDiv);
-    });
-}
-
-// 생성 완료 처리
-function handleComplete(payload) {
-    if (batchGenerationMode) {
-        // 연속 생성 모드일 때
-        const chapter = batchChapters[currentBatchIndex];
-        chapter.status = 'completed';
-        chapter.text = payload.chapter_text;
-        chapter.endTime = Date.now();
-        
-        // 회차 목록에 추가
-        chapterList.push(payload.chapter_info);
-        updateChapterList();
-        saveChaptersToStorage();
-        
-        // 자동 요약 저장
-        if (payload.chapter_summary) {
-            chapterSummaries[chapter.num] = payload.chapter_summary;
-            saveSummariesToStorage();
-        }
-        
-        // 진행 상황 업데이트
-        updateBatchProgress();
-        
-        // 현재 회차 표시
-        elements.chapterContent.innerHTML = formatChapterText(payload.chapter_text);
-        displayComments(payload.comments);
-        
-        log(`제${chapter.num}화 생성 완료 (${currentBatchIndex + 1}/${batchSize})`);
-        
-        // 다음 회차로 이동
-        currentBatchIndex++;
-        
-        // 중지 요청 확인
-        if (stopRequested) {
-            completeBatchGeneration();
-            return;
-        }
-        
-        // 2초 후 다음 회차 생성
-        setTimeout(() => {
-            generateNextChapter();
-        }, 2000);
-        
-    } else {
-        // 단일 생성 모드
-        isGenerating = false;
-        updateButtons();
-        
-        // 회차 표시
-        elements.chapterContent.innerHTML = formatChapterText(payload.chapter_text);
-        
-        // 댓글 표시
-        displayComments(payload.comments);
-        
-        // 회차 목록에 추가
-        chapterList.push(payload.chapter_info);
-        updateChapterList();
-        saveChaptersToStorage();
-        
-        // 자동 요약 저장
-        if (payload.chapter_summary) {
-            chapterSummaries[payload.chapter_info.num] = payload.chapter_summary;
-            saveSummariesToStorage();
-        }
-        
-        log('회차 생성 완료!', 'success');
-        
-        // 완료 알림
-        showNotification('회차 생성이 완료되었습니다!', 'success');
-    }
-}
-
-// 오류 처리
-function handleError(error) {
-    if (batchGenerationMode) {
-        // 연속 생성 모드일 때
-        const chapter = batchChapters[currentBatchIndex];
-        chapter.status = 'error';
-        chapter.endTime = Date.now();
-        
-        // 진행 상황 업데이트
-        updateBatchProgress();
-        
-        log(`제${chapter.num}화 생성 실패: ${error.message}`, 'error');
-        
-        // 다음 회차로 이동
-        currentBatchIndex++;
-        
-        // 중지 요청 확인
-        if (stopRequested) {
-            completeBatchGeneration();
-            return;
-        }
-        
-        // 3초 후 다음 회차 생성 시도
-        setTimeout(() => {
-            generateNextChapter();
-        }, 3000);
-        
-    } else {
-        // 단일 생성 모드
-        isGenerating = false;
-        updateButtons();
-        
-        log('오류 발생: ' + error.message, 'error');
-        showNotification('오류가 발생했습니다: ' + error.message, 'error');
     }
 }
 
 // 이벤트 리스너 설정
 function setupEventListeners() {
-    // AI 프로바이더 라디오 버튼
-    elements.providerRadios.forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            if (e.target.checked) {
-                // 프로바이더별 기본 모델 설정
-                const defaultModels = {
-                    'anthropic': 'anthropic:claude-3-7-sonnet-latest',
-                    'openai': 'openai:gpt-4.1',
-                    'google': 'google:gemini-2.5-pro'
-                };
-                
-                // 숨겨진 input에 모델 값 설정
-                document.getElementById('selected-model').value = defaultModels[e.target.value];
-                log(`AI 변경: ${e.target.value}`);
-            }
-        });
+    // AI 모델 선택
+    document.querySelectorAll('input[name="ai-provider"]').forEach(radio => {
+        radio.addEventListener('change', updateModelSelect);
     });
     
     // 생성 버튼
-    elements.generateBtn.addEventListener('click', () => {
-        if (!isGenerating) {
-            startGeneration();
-        }
+    elements.generateBtn.addEventListener('click', startGeneration);
+    elements.stopBtn.addEventListener('click', stopGeneration);
+    elements.saveBtn.addEventListener('click', saveEditorContent);
+    if (elements.chapterSearch) elements.chapterSearch.addEventListener('input', filterAndRenderChapterList);
+    if (elements.chapterSort) elements.chapterSort.addEventListener('change', filterAndRenderChapterList);
+    if (elements.densityToggle) elements.densityToggle.addEventListener('click', toggleDensity);
+    if (elements.runSelect) elements.runSelect.addEventListener('change', () => {
+        const runId = elements.runSelect.value || null;
+        switchRun(runId);
     });
+    if (elements.runCreateBtn) elements.runCreateBtn.addEventListener('click', createRunManually);
+    if (elements.metaRetry) elements.metaRetry.addEventListener('click', retryMetadataGeneration);
     
-    // 중지 버튼들
-    elements.stopBtn.addEventListener('click', () => {
-        stopGeneration();
-    });
-    
-    elements.stopRegenBtn.addEventListener('click', () => {
-        stopGeneration();
-    });
-    
-    // 재생성 버튼
-    elements.regenerateBtn.addEventListener('click', () => {
-        if (!isGenerating && elements.feedbackInput.value.trim()) {
-            startRegeneration();
-        }
-    });
-    
-    // 복사 버튼
-    elements.copyBtn.addEventListener('click', () => {
-        const text = elements.chapterContent.innerText;
-        navigator.clipboard.writeText(text).then(() => {
-            showNotification('클립보드에 복사되었습니다!', 'success');
-        });
-    });
-    
-    // 회차 선택 드롭다운
-    elements.chapterSelect.addEventListener('change', (e) => {
-        const idx = e.target.value;
-        if (idx !== '' && chapterList[idx]) {
-            const chapter = chapterList[idx];
-            elements.chapterContent.innerHTML = formatChapterText(chapter.text);
-            showNotification(`제${chapter.num}화를 불러왔습니다.`, 'info');
-        }
-    });
-    
-    // 선택한 회차 다운로드
-    elements.downloadChapterBtn.addEventListener('click', () => {
-        const idx = elements.chapterSelect.value;
-        if (idx !== '' && chapterList[idx]) {
-            downloadChapter(chapterList[idx]);
-        } else {
-            showNotification('다운로드할 회차를 선택해주세요.', 'error');
-        }
-    });
-    
-    // 목록 초기화
-    elements.clearListBtn.addEventListener('click', () => {
-        if (confirm('정말로 모든 회차를 삭제하시겠습니까?\n이 작업은 되돌릴 수 없습니다.')) {
-            chapterList = [];
-            updateChapterList();
-            saveChaptersToStorage();
-            showNotification('회차 목록이 초기화되었습니다.', 'info');
-        }
-    });
-    
-    // 전체 다운로드
-    elements.exportAllBtn.addEventListener('click', () => {
-        if (chapterList.length > 0) {
-            downloadAllChapters();
-        } else {
-            showNotification('다운로드할 회차가 없습니다.', 'error');
-        }
-    });
-    
-    // 현재 회차 다운로드
-    elements.downloadCurrentBtn.addEventListener('click', () => {
-        const text = elements.chapterContent.innerText;
-        if (text && text !== '회차가 여기에 표시됩니다...') {
-            // 현재 표시된 회차 찾기
-            const currentChapter = chapterList.find(ch => ch.text === text);
-            if (currentChapter) {
-                downloadChapter(currentChapter);
-            } else {
-                // 회차 정보가 없으면 간단한 형식으로 다운로드
-                const filename = `회차_${new Date().toISOString().slice(0, 10)}.txt`;
-                downloadFile(filename, text);
-                showNotification('회차가 다운로드되었습니다.', 'success');
-            }
-        } else {
-            showNotification('다운로드할 회차가 없습니다.', 'error');
-        }
-    });
-    
-    // 배치 크기 버튼들
-    document.querySelectorAll('.batch-size-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            // 모든 버튼 비활성화
-            document.querySelectorAll('.batch-size-btn').forEach(b => {
-                b.classList.remove('bg-blue-600', 'text-white');
-                b.classList.add('border-gray-300');
-            });
-            
-            // 클릭된 버튼 활성화
-            btn.classList.remove('border-gray-300');
-            btn.classList.add('bg-blue-600', 'text-white');
-            
-            const count = btn.dataset.count;
-            
-            if (count === 'custom') {
-                elements.customBatchInput.classList.remove('hidden');
-                batchSize = parseInt(elements.customBatchSize.value) || 20;
-            } else {
-                elements.customBatchInput.classList.add('hidden');
-                batchSize = parseInt(count);
-            }
-            
-            updateBatchInfo();
-        });
-    });
-    
-    // 커스텀 배치 크기 입력
-    if (elements.customBatchSize) {
-        elements.customBatchSize.addEventListener('input', (e) => {
-            batchSize = parseInt(e.target.value) || 1;
-            updateBatchInfo();
+    // 회차 범위 입력
+    elements.startChapter.addEventListener('change', validateChapterRange);
+    elements.endChapter.addEventListener('change', validateChapterRange);
+
+    // 서술 시점 선택
+    if (elements.narrationOptions) {
+        elements.narrationOptions.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-narration]');
+            if (!btn) return;
+            const mode = btn.dataset.narration;
+            setNarrationMode(mode);
         });
     }
-    
-    // 시작 회차 번호 변경
-    if (elements.startChapterNum) {
-        elements.startChapterNum.addEventListener('input', () => {
-            updateBatchInfo();
+    // 프롬프트 모드 선택
+    if (elements.promptModeOptions) {
+        elements.promptModeOptions.addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-prompt-mode]');
+            if (!btn) return;
+            const mode = btn.dataset.promptMode;
+            setPromptMode(mode);
         });
     }
 }
 
-// 배치 정보 업데이트
-function updateBatchInfo() {
-    const startNum = parseInt(elements.startChapterNum.value) || 1;
-    const endNum = startNum + batchSize - 1;
+// 모델 선택 업데이트
+function updateModelSelect() {
+    const selectedProvider = document.querySelector('input[name="ai-provider"]:checked').value;
     
-    if (batchSize === 1) {
-        elements.batchInfo.textContent = `제${startNum}화`;
-        elements.timeEstimate.textContent = '예상 시간: 약 2-3분';
-    } else {
-        elements.batchInfo.textContent = `제${startNum}화~제${endNum}화 (${batchSize}개)`;
-        const estimatedMinutes = batchSize * 2.5;
-        elements.timeEstimate.textContent = `예상 시간: 약 ${Math.round(estimatedMinutes)}분`;
+    // 각 제공자별 기본 모델
+    const models = {
+        'anthropic': 'anthropic:claude-opus-4-1-20250805',
+        'openai': 'openai:gpt-4.1',
+        'google': 'google:gemini-2.5-pro'
+    };
+    
+    state.selectedModel = models[selectedProvider];
+    elements.selectedModel.value = state.selectedModel;
+}
+
+// 회차 범위 설정
+function setChapterRange(start, end) {
+    elements.startChapter.value = start;
+    elements.endChapter.value = end;
+    validateChapterRange();
+}
+
+// 회차 범위 유효성 검사
+function validateChapterRange() {
+    const start = parseInt(elements.startChapter.value);
+    const end = parseInt(elements.endChapter.value);
+    
+    if (start > end) {
+        elements.endChapter.value = start;
     }
 }
 
 // 생성 시작
-function startGeneration() {
+async function startGeneration() {
     const concept = elements.conceptInput.value.trim();
     if (!concept) {
-        showNotification('작품 컨셉을 입력해주세요!', 'error');
+        showToast('작품 컨셉을 입력해주세요', 'warning');
         return;
     }
+    // 온도 설정이 아직 준비되지 않았다면 서버 기본값으로 보정
+    if (!currentTemps || Object.keys(currentTemps).length === 0) {
+        if (DEFAULT_TEMPS && Object.keys(DEFAULT_TEMPS).length > 0) {
+            currentTemps = { ...DEFAULT_TEMPS };
+        }
+    }
+    const startChapter = parseInt(elements.startChapter.value);
+    const endChapter = parseInt(elements.endChapter.value);
     
-    isGenerating = true;
-    stopRequested = false;
-    batchGenerationMode = batchSize > 1;
+    state.isGenerating = true;
+    state.totalChapters = endChapter - startChapter + 1;
+    state.completedChapters = 0;
+    state.generationStartTime = Date.now();
+    state.startChapter = startChapter;   // 추가
+    state.endChapter = endChapter;       // 추가
+    state.generationStartTime = Date.now();
+    // 세션(run) 자동 생성/선택
+    ensureRunSelected();
+    // 현재 런에 온도 저장 (최신값 유지)
+    saveRunTemperatures(state.currentRunId);
     
-    if (batchGenerationMode) {
-        // 연속 생성 모드
-        startBatchGeneration();
-    } else {
-        // 단일 생성 모드
-        updateButtons();
-        resetProgress();
-        
-        const payload = {
-            concept: concept,
-            model: elements.modelSelect.value,
-            chapter_num: parseInt(elements.startChapterNum.value),
-            prev_summary: elements.prevSummary.value.trim() || null,
-            feedback: null
+    // UI 업데이트
+    elements.generateBtn.classList.add('hidden');
+    elements.stopBtn.classList.remove('hidden');
+    elements.generationProgress.classList.remove('hidden');
+    
+    // 진행률 초기화
+    progressStartTime = null;  // 시간 추적 초기화
+    lastStepTime = null;
+    updateOverallProgress(0, `${startChapter}화부터 ${endChapter}화까지 생성 준비중...`);
+    
+    // 생성 로그 초기화
+    elements.generationLog.innerHTML = '';
+    addLog('생성 시작...');
+    
+    // WebSocket으로 생성 요청
+    sendMessage({
+        type: state.totalChapters === 1 ? 'generate' : 'batch_generate',
+        concept: concept,
+        model: state.selectedModel,
+        start_chapter: startChapter,
+        end_chapter: endChapter,
+        run_id: state.currentRunId,
+        temperatures: currentTemps,
+        narration: getNarrationMode(),
+        prompt_mode: getPromptMode()
+    });
+}
+
+// 생성 중지
+function stopGeneration() {
+    if (!state.isGenerating) return;
+    
+    sendMessage({ type: 'stop' });
+    addLog('생성 중지 요청...');
+}
+
+// 진행률 추적 개선
+let progressStartTime = null;
+let lastStepTime = null;
+
+function ensurePlaceholder(chapterNum) {
+    if (!chapterNum) return;
+    if (!state.chapters.has(chapterNum)) {
+        const placeholderChapter = {
+            number: chapterNum,
+            title: `제${chapterNum}화 (생성중…)`,
+            content: '',
+            placeholder: true,
+            createdAt: new Date().toISOString()
         };
-        
-        ws.send(JSON.stringify({
-            type: 'generate',
-            payload: payload
-        }));
-        
-        log('생성 시작: 제' + payload.chapter_num + '화');
+        state.chapters.set(chapterNum, placeholderChapter);
+        // 세션에도 반영
+        if (state.currentRunId) {
+            const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+            const run = runs[state.currentRunId] || { id: state.currentRunId, createdAt: new Date().toISOString(), chapters: {} };
+            if (!run.chapters[chapterNum]) {
+                run.chapters[chapterNum] = placeholderChapter;
+                runs[state.currentRunId] = run;
+                localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+            }
+        }
+        renderRunTree();
     }
 }
 
-// 재생성 시작
-function startRegeneration() {
-    const feedback = elements.feedbackInput.value.trim();
-    if (!feedback) {
-        showNotification('피드백을 입력해주세요!', 'error');
-        return;
+    // 진행률 업데이트
+function updateProgress(data) {
+    if (!progressStartTime) {
+        progressStartTime = Date.now();
+    }
+
+    const currentTime = Date.now();
+    const elapsed = (currentTime - progressStartTime) / 1000;
+
+    // 진행 중 회차 플레이스홀더 보장
+    if (data.current_chapter) {
+        ensurePlaceholder(data.current_chapter);
+        if (state.startChapter) {
+            for (let n = state.startChapter; n <= data.current_chapter; n++) {
+                ensurePlaceholder(n);
+            }
+        }
+    }
+
+    if (data.step_progress !== undefined) {
+        updateStepProgress(data.step_progress, data.step_name);
+    }
+
+    if (data.overall_progress !== undefined) {
+        updateOverallProgress(data.overall_progress, data.message);
+        if (data.overall_progress > 0) {
+            const estimatedTotal = (elapsed / data.overall_progress) * 100;
+            const remaining = estimatedTotal - elapsed;
+            if (remaining > 0) {
+                const minutes = Math.floor(remaining / 60);
+                const seconds = Math.floor(remaining % 60);
+                addLog(`⏱️ 예상 남은 시간: ${minutes}분 ${seconds}초`);
+            }
+        }
+    }
+
+    lastStepTime = currentTime;
+
+    // 단계 결과 패널: 진행 이벤트를 저장 (단계명 변경 스냅샷)
+    try {
+        if (state.currentRunId && data.step_name) {
+            pushStageEntry({
+                runId: state.currentRunId,
+                chapter: data.current_chapter || state.currentChapter || 0,
+                step: data.step_name,
+                title: `진행: ${data.step_name}`,
+                content: data.message || '',
+                timestamp: Date.now()
+            });
+            renderStagePanel();
+        }
+    } catch (e) { /* noop */ }
+}
+
+// 단계 완료 처리
+function updateStepComplete(data) {
+    if (data.step_name && data.result) {
+        addLog(`✅ ${data.step_name} 완료`);
+    }
+
+    // 단계 패널 업데이트: 단계 결과 저장 (본문은 result 우선)
+    try {
+        if (state.currentRunId && (data.step_name || data.result)) {
+            pushStageEntry({
+                runId: state.currentRunId,
+                chapter: data.current_chapter || state.currentChapter || 0,
+                step: data.step_name || 'step_complete',
+                title: `${data.step_name || '단계'} 완료`,
+                content: (typeof data.result === 'string' ? data.result : JSON.stringify(data.result || '')).slice(0, 4000),
+                timestamp: Date.now()
+            });
+            renderStagePanel();
+        }
+    } catch (e) { /* noop */ }
+}
+
+function fixParagraphSpacing(text) {
+    // 1단계: 대사/생각 내부의 모든 개행을 공백으로 변환
+    // 큰따옴표 안의 개행 제거 (s 플래그로 줄바꿈도 매칭)
+    text = text.replace(/"([^"]*?)"/gs, (match, content) => {
+        return '"' + content.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() + '"';
+    });
+    
+    // 작은따옴표 안의 개행 제거 (s 플래그로 줄바꿈도 매칭)
+    text = text.replace(/'([^']*?)'/gs, (match, content) => {
+        return "'" + content.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() + "'";
+    });
+    
+    // 2단계: 문단 간 빈 줄 확인
+    // "대사" 바로 다음에 지문이 오는 경우 (빈 줄이 없으면 추가)
+    text = text.replace(/(".*?")\s*([^"\n\s])/g, '$1\n\n$2');
+    
+    // 지문 바로 다음에 "대사"가 오는 경우 (같은 줄에 있으면 분리)
+    text = text.replace(/([.!?])\s*(")/g, '$1\n\n$2');
+    
+    // '생각' 전후 처리
+    text = text.replace(/('.*?')\s*([^'\n\s])/g, '$1\n\n$2');
+    text = text.replace(/([.!?])\s*(')/g, '$1\n\n$2');
+    
+    // 문장 끝나고 바로 다음 문장이 시작하는 경우 (대사/생각이 아닌 경우만)
+    text = text.replace(/([.!?])(?!['"]\s*$)\s*([가-힣A-Z])/g, '$1\n\n$2');
+    
+    // 3단계: 3줄 이상 연속된 빈 줄을 2줄로 줄이기
+    text = text.replace(/\n{3,}/g, '\n\n');
+    
+    // 4단계: 혹시 남아있을 수 있는 잘못된 패턴 추가 체크
+    // 큰따옴표나 작은따옴표가 줄 끝에서 열린 채로 끝나는 경우
+    const lines = text.split('\n');
+    let inQuote = false;
+    let quoteChar = '';
+    let fixedLines = [];
+    
+    for (let i = 0; i < lines.length; i++) {
+        let line = lines[i];
+        
+        if (inQuote) {
+            // 이전 줄에서 따옴표가 열렸으면 이어붙이기
+            if (fixedLines.length > 0) {
+                fixedLines[fixedLines.length - 1] += ' ' + line.trim();
+            }
+            
+            // 닫는 따옴표 찾기
+            if (line.includes(quoteChar)) {
+                inQuote = false;
+                quoteChar = '';
+            }
+        } else {
+            // 새로운 줄 처리
+            fixedLines.push(line);
+            
+            // 열린 따옴표 확인
+            const doubleCount = (line.match(/"/g) || []).length;
+            const singleCount = (line.match(/'/g) || []).length;
+            
+            if (doubleCount % 2 === 1) {
+                inQuote = true;
+                quoteChar = '"';
+            } else if (singleCount % 2 === 1) {
+                inQuote = true;
+                quoteChar = "'";
+            }
+        }
     }
     
-    isGenerating = true;
-    stopRequested = false;
-    updateButtons();
-    resetProgress();
+    return fixedLines.join('\n').trim();
+}
+
+
+
+// 챕터 초안 처리 (실시간 미리보기)
+function handleChapterDraft(data) {
+    console.log('📝 회차 초안 도착:', data.chapter_number);
     
-    const payload = {
-        feedback: feedback
+    // 초안 내용도 개행 수정 적용
+    const fixedContent = fixParagraphSpacing(data.content);
+    
+    const draftChapter = {
+        number: data.chapter_number,
+        title: data.title || `제${data.chapter_number}화`,
+        content: fixedContent,
+        comments: [],
+        metadata: { ...data.metadata, draft: true },
+        createdAt: new Date().toISOString()
     };
     
-    ws.send(JSON.stringify({
-        type: 'regenerate',
-        payload: payload
-    }));
+    // 임시 저장 (draft 상태로)
+    const savedChapters = loadSavedChapters();
+    savedChapters[data.chapter_number] = draftChapter;
+    saveSavedChapters(savedChapters);
     
-    log('재생성 시작 (피드백 반영)');
-}
-
-// 진행 상황 초기화
-function resetProgress() {
-    elements.progressBar.style.width = '0%';
-    elements.progressPercent.textContent = '0%';
-    elements.statusMessage.textContent = '준비 중...';
-    elements.elapsedTime.textContent = '0초';
-    elements.remainingTime.textContent = '-';
-    elements.stepsStatus.innerHTML = '';
-}
-
-// 버튼 상태 업데이트
-function updateButtons() {
-    elements.generateBtn.disabled = isGenerating;
-    elements.regenerateBtn.disabled = isGenerating;
+    // 사이드바에서 "(초안)" 표시
+    updateChapterInList(data.chapter_number, draftChapter.title, true);
     
-    if (isGenerating) {
-        // 생성 중일 때 중지 버튼 표시
-        elements.generateBtn.classList.add('hidden');
-        elements.stopBtn.classList.remove('hidden');
-        elements.regenerateBtn.classList.add('hidden');
-        elements.stopRegenBtn.classList.remove('hidden');
-        
-        elements.generateBtn.textContent = '⏳ 생성 중...';
-        elements.regenerateBtn.textContent = '⏳ 생성 중...';
-    } else {
-        // 생성 완료 시 원래 버튼 표시
-        elements.generateBtn.classList.remove('hidden');
-        elements.stopBtn.classList.add('hidden');
-        elements.regenerateBtn.classList.remove('hidden');
-        elements.stopRegenBtn.classList.add('hidden');
-        
-        elements.generateBtn.textContent = '🚀 생성 시작';
-        elements.regenerateBtn.textContent = '🔄 재생성';
+    // 현재 보고 있는 챕터라면 즉시 표시
+    if (!state.currentChapter || state.currentChapter === data.chapter_number) {
+        displayChapter(data.chapter_number);
     }
 }
 
-// 연결 상태 업데이트
-function updateConnectionStatus(connected) {
-    const statusHtml = connected 
-        ? '<span class="inline-block w-2 h-2 bg-green-400 rounded-full mr-1"></span>연결됨'
-        : '<span class="inline-block w-2 h-2 bg-red-400 rounded-full mr-1"></span>연결 끊김';
+// 회차 완료 처리
+function handleChapterComplete(data) {
+    console.log('📥 회차 완료 데이터:', data);  // 디버그용
     
-    elements.connectionStatus.innerHTML = statusHtml;
-}
-
-// 회차 목록 업데이트
-function updateChapterList() {
-    // 회차 개수 업데이트
-    elements.chapterCount.textContent = `${chapterList.length}개`;
+    const chapter = {
+        number: data.chapter_number,
+        title: data.title || `제${data.chapter_number}화`,
+        content: fixParagraphSpacing(data.content),  // 여기서 개행 수정
+        comments: data.comments || [],
+        metadata: data.metadata || {},
+        createdAt: new Date().toISOString()
+    };
     
-    if (chapterList.length === 0) {
-        elements.chapterListText.innerHTML = '<p class="text-gray-500 text-sm">아직 생성된 회차가 없습니다.</p>';
-        elements.chapterSelect.innerHTML = '<option value="">회차를 선택하세요</option>';
-        elements.chapterSelect.disabled = true;
-        elements.downloadChapterBtn.disabled = true;
-        elements.clearListBtn.disabled = true;
-        elements.exportAllBtn.disabled = true;
-        return;
+    console.log('💾 저장할 챕터:', chapter);  // 디버그용
+    
+    // 즉시 저장 및 표시
+    try {
+        saveChapter(chapter);
+        saveChapterToRun(chapter);
+        addChapterToList(chapter);
+    } catch (error) {
+        console.error('❌ 회차 처리 중 오류:', error);
     }
     
-    // 버튼들 활성화
-    elements.chapterSelect.disabled = false;
-    elements.downloadChapterBtn.disabled = false;
-    elements.clearListBtn.disabled = false;
-    elements.exportAllBtn.disabled = false;
+    // 첫 번째 회차면 자동으로 표시
+    if (!state.currentChapter) {
+        displayChapter(chapter.number);
+    }
     
-    // 텍스트 목록 업데이트 (그라디오 스타일)
-    let listText = '';
-    chapterList.forEach((chapter, idx) => {
-        const date = new Date(chapter.created_at);
-        const dateStr = date.toLocaleString('ko-KR', { 
-            month: '2-digit', 
-            day: '2-digit', 
-            hour: '2-digit', 
-            minute: '2-digit' 
+    state.completedChapters++;
+    const progress = (state.completedChapters / state.totalChapters) * 100;
+    updateOverallProgress(progress, `${state.completedChapters}/${state.totalChapters}화 완료`);
+    
+    showToast(`${chapter.title} 생성 완료!`, 'success');
+
+    // 저장 및 목록 반영 이후
+    if (state.currentChapter === chapter.number) {
+        displayChapter(chapter.number); // 현재 열람 중이면 즉시 새 내용으로 갱신
+    }
+
+
+}
+
+// 배치 완료 처리
+function handleBatchComplete(data) {
+    state.isGenerating = false;
+    elements.generateBtn.classList.remove('hidden');
+    elements.stopBtn.classList.add('hidden');
+    
+    const duration = Date.now() - state.generationStartTime;
+    const minutes = Math.floor(duration / 60000);
+    const seconds = Math.floor((duration % 60000) / 1000);
+    
+    addLog(`✨ 모든 회차 생성 완료! (소요 시간: ${minutes}분 ${seconds}초)`);
+    showToast('모든 회차 생성이 완료되었습니다!', 'success');
+    
+    // 작품 정보 생성 (선택적)
+    if (data.metadata) {
+        updateNovelInfo(data.metadata);
+    }
+}
+
+// 메타데이터(제목/소개글) 수신 시 상단 정보 표시 및 세션에 저장
+function handleMetadataGenerated(meta) {
+    try {
+        if (!meta) return;
+        // 상단 별도 메타 패널 갱신
+        if (elements.metaPanel) {
+            elements.metaPanel.classList.remove('hidden');
+            if (elements.metaTitle) elements.metaTitle.textContent = meta.title || '무제';
+            if (elements.metaDesc) elements.metaDesc.textContent = meta.description || '';
+        }
+        const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+        const runId = state.currentRunId;
+        if (runId) {
+            const run = runs[runId] || { id: runId };
+            run.title = meta.title || run.title;
+            run.description = meta.description || run.description;
+            runs[runId] = run;
+            localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+            apiPatchRun(runId, { title: run.title, description: run.description });
+        }
+        addLog(`📝 메타데이터 생성: ${meta.title}`);
+    } catch {}
+}
+
+// 메타데이터 재생성 요청 (언제든 호출 가능: 예/6화 시점 등)
+function retryMetadataGeneration() {
+    try {
+        // 최근 1~5화 텍스트를 모아 서버 REST API 호출
+        const sampleNumbers = [1,2,3,4,5];
+        const texts = sampleNumbers
+            .map(n => (state.chapters.get(n) || {}).content || '')
+            .filter(Boolean);
+        const sample = texts.join('\n\n');
+        const payload = {
+            concept: document.getElementById('concept-input')?.value || '',
+            model: state.selectedModel,
+            sample_text: sample,
+            total_chapters: state.totalChapters || 1,
+            temperatures: { ...currentTemps }
+        };
+        fetch('/api/generate-metadata', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(r => r.json())
+        .then(meta => handleMetadataGenerated(meta))
+        .catch(()=>{});
+    } catch {}
+}
+
+// 오류 처리
+function handleError(data) {
+    const errorMessage = data.payload?.message || data.message || '알 수 없는 오류가 발생했습니다';
+    const errorDetails = data.payload?.details || data.details || '';
+    
+    addLog(`❌ 오류: ${errorMessage}`, 'error');
+    if (errorDetails) {
+        addLog(`상세: ${errorDetails}`, 'error');
+    }
+    showToast(errorMessage, 'error');
+    
+    // 중요: 오류가 발생해도 기존 데이터는 보존됨
+}
+
+// 중지 처리
+function handleStopped() {
+    state.isGenerating = false;
+    elements.generateBtn.classList.remove('hidden');
+    elements.stopBtn.classList.add('hidden');
+    
+    addLog('⏹️ 생성이 중지되었습니다');
+    showToast('생성이 중지되었습니다', 'info');
+}
+
+// 회차 저장
+function saveChapter(chapter) {
+    try {
+        console.log('💾 챕터 저장 시작:', chapter.number);
+        state.chapters.set(chapter.number, chapter);
+        
+        // 로컬 스토리지에 저장
+        const savedChapters = JSON.parse(localStorage.getItem('webnovel_chapters') || '{}');
+        savedChapters[chapter.number] = chapter;
+        localStorage.setItem('webnovel_chapters', JSON.stringify(savedChapters));
+        console.log('✅ 챕터 저장 완료');
+    } catch (error) {
+        console.error('❌ 챕터 저장 오류:', error);
+        throw error;
+    }
+}
+
+// --- 세션(run) 관리 ---
+async function apiUpsertRun(run) {
+	try {
+		await fetch('/api/runs', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(run)
+		});
+	} catch (e) { /* 서버 저장 실패는 무시 (로컬 보존) */ }
+}
+
+async function apiPatchRun(runId, payload) {
+	try {
+		await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		});
+	} catch (e) { /* 서버 저장 실패는 무시 */ }
+}
+
+function generateRunId() {
+    const ts = new Date().toISOString().replace(/[-:.TZ]/g,'').slice(0,14);
+    return `run_${ts}`;
+}
+
+function getNextUntitledName() {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const names = new Set(Object.values(runs).map(r => (r && r.name) ? r.name : ''));
+    let n = 1;
+    while (names.has(`untitled${n}`)) n += 1;
+    return `untitled${n}`;
+}
+
+// 현재 선택된 세션이 없으면 자동으로 생성/선택
+function ensureRunSelected() {
+    try {
+        if (state.currentRunId) {
+            const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+            if (runs[state.currentRunId]) return state.currentRunId;
+        }
+
+        const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+        // 이미 존재하는 세션이 있고 드롭다운에 선택되어 있으면 그걸 사용
+        const dropdownValue = elements.runSelect ? elements.runSelect.value : '';
+        if (dropdownValue && runs[dropdownValue]) {
+            state.currentRunId = dropdownValue;
+            return state.currentRunId;
+        }
+
+        // 새 세션 생성
+        const runId = generateRunId();
+        const name = getNextUntitledName();
+        const run = { 
+            id: runId, 
+            name, 
+            createdAt: new Date().toISOString(), 
+            chapters: {}, 
+            temperatures: { ...currentTemps },
+            narration: 'third_person_limited', // 기본값 명시
+            promptMode: 'comprehensive'       // 기본값 명시
+        };
+        runs[runId] = run;
+        localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+        // 서버에도 업서트
+        apiUpsertRun(run);
+        // 상태/드롭다운 반영
+        state.currentRunId = runId;
+        if (elements.runSelect) {
+            populateRunSelect();
+            elements.runSelect.value = runId;
+        }
+        renderRunTree();
+        // UI 즉시 반영
+        setNarrationMode(getNarrationMode());
+        setPromptMode(getPromptMode());
+        return state.currentRunId;
+    } catch (e) {
+        console.error('ensureRunSelected 오류:', e);
+        return null;
+    }
+}
+
+function saveRunTemperatures(runId) {
+    if (!runId) return;
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId] || { id: runId, createdAt: new Date().toISOString(), chapters: {} };
+    run.temperatures = { ...currentTemps };
+    runs[runId] = run;
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    apiPatchRun(runId, { temperatures: run.temperatures });
+}
+
+function loadRunTemperatures(runId) {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (run && run.temperatures) {
+        currentTemps = { ...DEFAULT_TEMPS, ...run.temperatures };
+        applyCurrentTempsToUI();
+    }
+}
+
+function applyCurrentTempsToUI() {
+    if (!elements.tempSliders) return;
+    elements.tempSliders.querySelectorAll('input[type="range"]').forEach(input => {
+        const key = input.dataset.tempKey;
+        if (!key) return;
+        const v = currentTemps[key];
+        if (typeof v === 'number') {
+            input.value = String(v);
+            const label = document.getElementById(`temp-val-${key}`);
+            if (label) label.textContent = v.toFixed(2);
+        }
+    });
+}
+
+function createRunManually() {
+    const desiredName = prompt('새 폴더(세션) 이름을 입력하세요', getNextUntitledName());
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    if (desiredName === null) return; // 취소
+    let name = (desiredName || '').trim();
+    if (!name) name = getNextUntitledName();
+    // 이름 고유성 보장
+    const used = new Set(Object.values(runs).map(r => r.name));
+    if (used.has(name)) {
+        let i = 2;
+        while (used.has(`${name} (${i})`)) i += 1;
+        name = `${name} (${i})`;
+    }
+    const runId = generateRunId();
+    runs[runId] = { 
+        id: runId, 
+        name, 
+        createdAt: new Date().toISOString(), 
+        chapters: {}, 
+        temperatures: { ...currentTemps },
+        narration: 'third_person_limited', // 기본값 명시
+        promptMode: 'comprehensive'       // 기본값 명시
+    };
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    apiUpsertRun(runs[runId]);
+    state.currentRunId = runId;
+    populateRunSelect();
+    if (elements.runSelect) elements.runSelect.value = runId;
+    renderRunTree();
+    // UI 즉시 반영
+    setNarrationMode(getNarrationMode());
+    setPromptMode(getPromptMode());
+}
+
+function saveChapterToRun(chapter) {
+    if (!state.currentRunId) return;
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[state.currentRunId] || { id: state.currentRunId, createdAt: new Date().toISOString(), chapters: {} };
+    run.chapters[chapter.number] = chapter;
+    runs[state.currentRunId] = run;
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    // 서버 동기화
+    fetch(`/api/runs/${encodeURIComponent(state.currentRunId)}/chapters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(chapter)
+    }).catch(()=>{});
+}
+
+function loadRunsAndPopulateSelect() {
+    populateRunSelect();
+}
+
+function populateRunSelect() {
+    if (!elements.runSelect) return;
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const options = ['<option value="">세션</option>'];
+    Object.values(runs)
+        .sort((a,b)=> {
+            const at = new Date(a?.createdAt || 0).getTime();
+            const bt = new Date(b?.createdAt || 0).getTime();
+            return bt - at; // 최신순(내림차순)
+        })
+        .forEach(run => {
+            const label = `${run.name || run.id}`;
+            options.push(`<option value="${run.id}">${label}</option>`);
         });
-        listText += `[${idx + 1}] 제${chapter.num}화 - ${chapter.length.toLocaleString()}자 (${dateStr})\n`;
-    });
-    elements.chapterListText.innerHTML = `<pre class="text-xs whitespace-pre-wrap">${listText}</pre>`;
-    
-    // 드롭다운 업데이트
-    elements.chapterSelect.innerHTML = '<option value="">회차를 선택하세요</option>';
-    chapterList.forEach((chapter, idx) => {
-        const option = document.createElement('option');
-        option.value = idx;
-        option.textContent = `제${chapter.num}화 - ${chapter.length.toLocaleString()}자`;
-        elements.chapterSelect.appendChild(option);
-    });
-    
-    // 이전에 있던 chapterListDiv는 제거 (더 이상 사용하지 않음)
-    if (elements.chapterListDiv) {
-        elements.chapterListDiv.style.display = 'none';
+    elements.runSelect.innerHTML = options.join('');
+    if (state.currentRunId && runs[state.currentRunId]) {
+        elements.runSelect.value = state.currentRunId;
     }
 }
 
-// 댓글 표시
-function displayComments(commentsText) {
-    if (!commentsText) {
-        elements.commentsSection.innerHTML = '<p class="text-gray-500 text-sm">댓글이 없습니다.</p>';
+function switchRun(runId) {
+    state.currentRunId = runId || null;
+    if (!runId) {
+        renderRunTree();
+        return;
+    }
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (!run) return;
+    // 현재 뷰를 해당 세션의 챕터로 덮어쓰기 (state.chapters에는 현재 세션만 표시)
+    state.chapters = new Map();
+    Object.values(run.chapters || {}).forEach(ch => state.chapters.set(ch.number, ch));
+    renderRunTree();
+    // 온도 불러와 적용
+    loadRunTemperatures(runId);
+    // 서술 시점 버튼 상태 반영
+    setNarrationMode(getNarrationMode());
+    setPromptMode(getPromptMode());
+}
+
+// 트리 렌더링
+function renderRunTree() {
+    const container = document.getElementById('run-tree');
+    if (!container) return;
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const runIds = Object.keys(runs);
+    
+    // 레거시 데이터 마이그레이션 체크
+    const legacyChapters = JSON.parse(localStorage.getItem('webnovel_chapters') || '{}');
+    if (Object.keys(legacyChapters).length > 0 && runIds.length === 0) {
+        // 기본 세션 생성
+        const defaultRunId = generateRunId();
+        runs[defaultRunId] = {
+            id: defaultRunId,
+            name: getNextUntitledName(),
+            createdAt: new Date().toISOString(),
+            chapters: legacyChapters,
+            temperatures: { ...currentTemps }
+        };
+        localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+        runIds.push(defaultRunId);
+    }
+    
+    if (runIds.length === 0) {
+        container.innerHTML = '<div class="text-center text-gray-400 py-8"><p class="text-sm">생성된 회차가 여기에 표시됩니다</p></div>';
         return;
     }
     
-    // 댓글 텍스트를 파싱하여 표시
-    const lines = commentsText.split('\n').filter(line => line.trim() && !line.startsWith('#') && !line.startsWith('---'));
-    
-    elements.commentsSection.innerHTML = '';
-    lines.forEach(comment => {
-        if (comment.trim()) {
-            const commentDiv = document.createElement('div');
-            commentDiv.className = 'p-3 bg-gray-50 rounded text-sm';
-            commentDiv.textContent = comment;
-            elements.commentsSection.appendChild(commentDiv);
-        }
+    const html = runIds.sort().reverse().map(runId => {
+        const run = runs[runId];
+        const chapters = Object.values(run.chapters || {}).sort((a,b)=>a.number-b.number);
+        const chapterItems = chapters.map(ch => `
+            <div class="tree-item group ml-6 flex items-center" data-run="${runId}" data-chapter="${ch.number}">
+                <span class="tree-toggle w-4 inline-block"></span>
+                <span class="tree-label flex-1">${ch.title}</span>
+                <div class="tree-actions flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                    <button class="tree-action text-gray-400 hover:text-gray-700 px-1" data-action="edit" title="편집">✏️</button>
+                    <button class="tree-action text-gray-400 hover:text-gray-700 px-1" data-action="delete" title="삭제">🗑️</button>
+                </div>
+            </div>
+        `).join('');
+        return `
+        <div class="tree-node mb-2">
+            <div class="tree-item group flex items-center" data-run="${runId}" data-node="run">
+                <button class="tree-toggle w-4 text-center">▼</button>
+                <span class="tree-label font-semibold flex-1">${(run && run.name) ? run.name : runId}</span>
+                <div class="tree-actions flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                    <button class="tree-action text-gray-400 hover:text-gray-700 px-1" data-action="rename-run" title="이름 변경">✏️</button>
+                    <button class="tree-action text-gray-400 hover:text-gray-700 px-1" data-action="download-run" title="다운로드">📦</button>
+                    <button class="tree-action text-gray-400 hover:text-gray-700 px-1" data-action="delete-run" title="삭제">🗑️</button>
+                </div>
+            </div>
+            <div class="tree-children">
+                ${chapterItems || ''}
+            </div>
+        </div>`;
+    }).join('');
+    container.innerHTML = html;
+
+    // 이벤트 바인딩
+    container.querySelectorAll('.tree-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+            const action = e.target?.dataset?.action;
+            const runId = item.dataset.run;
+            const chapterNum = parseInt(item.dataset.chapter || '0');
+            const isRun = item.dataset.node === 'run';
+            
+            if (action === 'rename-run') { renameRun(runId); e.stopPropagation(); return; }
+            if (action === 'delete-run') { deleteRun(runId); e.stopPropagation(); return; }
+            if (action === 'download-run') { downloadRun(runId); e.stopPropagation(); return; }
+            if (action === 'edit') { if (chapterNum) displayChapterFromRun(runId, chapterNum); e.stopPropagation(); return; }
+            if (action === 'delete') { if (chapterNum) deleteChapterFromRun(runId, chapterNum); e.stopPropagation(); return; }
+            
+            // 폴더 토글
+            if (isRun && e.target.classList.contains('tree-toggle')) {
+                toggleFolder(runId, e.target);
+                e.stopPropagation();
+                return;
+            }
+            
+            if (chapterNum) displayChapterFromRun(runId, chapterNum);
+        });
     });
 }
 
-// 회차 텍스트 포맷팅
-function formatChapterText(text) {
-    return text.replace(/\n/g, '<br>');
-}
-
-// 시간 포맷팅
-function formatTime(seconds) {
-    if (!seconds || seconds < 0) return '-';
-    
-    if (seconds < 60) {
-        return Math.round(seconds) + '초';
+function toggleFolder(runId, toggleBtn) {
+    const node = toggleBtn.closest('.tree-node');
+    const children = node.querySelector('.tree-children');
+    if (children.style.display === 'none') {
+        children.style.display = 'block';
+        toggleBtn.textContent = '▼';
     } else {
-        const minutes = Math.floor(seconds / 60);
-        const secs = Math.round(seconds % 60);
-        return `${minutes}분 ${secs}초`;
+        children.style.display = 'none';
+        toggleBtn.textContent = '▶';
     }
 }
 
-// 알림 표시
-function showNotification(message, type = 'info') {
-    // 간단한 알림 구현 (나중에 Toast 라이브러리로 교체 가능)
-    const notification = document.createElement('div');
-    notification.className = `fixed top-4 right-4 p-4 rounded-lg shadow-lg text-white z-50 transition-all transform translate-x-full`;
+function displayChapterFromRun(runId, chapterNumber) {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (!run) return;
+    const chapter = run.chapters[chapterNumber];
+    if (!chapter) return;
     
-    if (type === 'success') {
-        notification.className += ' bg-green-500';
-    } else if (type === 'error') {
-        notification.className += ' bg-red-500';
-    } else {
-        notification.className += ' bg-blue-500';
+    state.currentRunId = runId;
+    state.chapters.set(chapterNumber, chapter);
+    displayChapter(chapterNumber);
+}
+
+function deleteRun(runId) {
+    if (!confirm('이 세션을 삭제하시겠습니까? (하위 회차 포함)')) return;
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    delete runs[runId];
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    if (state.currentRunId === runId) state.currentRunId = null;
+    populateRunSelect();
+    renderRunTree();
+}
+
+function renameRun(runId) {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (!run) return;
+    const desired = prompt('새 세션 이름을 입력하세요', run.name || '');
+    if (desired === null) return; // 취소
+    let name = (desired || '').trim();
+    if (!name) name = getNextUntitledName();
+    const used = new Set(Object.values(runs).filter(r => r.id !== runId).map(r => r.name));
+    if (used.has(name)) {
+        let i = 2;
+        while (used.has(`${name} (${i})`)) i += 1;
+        name = `${name} (${i})`;
+    }
+    run.name = name;
+    runs[runId] = run;
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    apiPatchRun(runId, { name });
+    populateRunSelect(); // 드롭다운 즉시 반영
+    renderRunTree();
+}
+
+function downloadRun(runId) {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (!run) return;
+    const chapters = Object.values(run.chapters || {}).sort((a,b)=>a.number-b.number);
+    let content = `# ${run.name || run.id}\n\n`;
+    chapters.forEach(ch => {
+        content += `## ${ch.title}\n\n${ch.content || ''}\n\n---\n\n`;
+    });
+    downloadText(content, `${(run.name || run.id)}.txt`);
+}
+
+function deleteChapterFromRun(runId, chapterNumber) {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = runs[runId];
+    if (!run) return;
+    const chapter = run.chapters[chapterNumber];
+    if (!chapter) return;
+    if (!confirm(`정말 삭제할까요? (${chapter.title})`)) return;
+    delete run.chapters[chapterNumber];
+    runs[runId] = run;
+    localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+    if (state.currentChapter === chapterNumber) {
+        state.currentChapter = null;
+        elements.viewerTitle.textContent = '회차를 선택하세요';
+        elements.viewerActions.classList.add('hidden');
+        elements.editor.classList.add('hidden');
+        elements.chapterContent.classList.remove('hidden');
+    }
+    renderRunTree();
+    // 서버 동기화
+    fetch(`/api/runs/${encodeURIComponent(runId)}/chapters/${encodeURIComponent(chapterNumber)}`, { method: 'DELETE' }).catch(()=>{});
+}
+
+// 회차 목록에 추가
+function addChapterToList(chapter) {
+    console.log('📋 회차 목록에 추가:', chapter.number);  // 디버그용
+    
+    // elements.chapterList 확인
+    if (!elements.chapterList) {
+        console.error('❌ addChapterToList: chapterList 요소가 없습니다!');
+        return;
     }
     
-    notification.textContent = message;
-    document.body.appendChild(notification);
-    
-    // 애니메이션
-    setTimeout(() => {
-        notification.classList.remove('translate-x-full');
-    }, 10);
-    
-    // 3초 후 제거
-    setTimeout(() => {
-        notification.classList.add('translate-x-full');
-        setTimeout(() => {
-            document.body.removeChild(notification);
-        }, 300);
-    }, 3000);
-}
-
-// 디버그 로그
-function log(message, type = 'info') {
-    const timestamp = new Date().toLocaleTimeString();
-    const logEntry = document.createElement('div');
-    
-    if (type === 'error') {
-        logEntry.className = 'text-red-400';
-    } else if (type === 'success') {
-        logEntry.className = 'text-green-400';
+    // 목록이 비어있으면 안내 문구 제거
+    const emptyMessage = elements.chapterList.querySelector('.text-center');
+    if (emptyMessage) {
+        emptyMessage.remove();
     }
     
-    logEntry.textContent = `[${timestamp}] ${message}`;
-    elements.debugLog.appendChild(logEntry);
+    // 트리 다시 그리기
+    renderRunTree();
     
-    // 스크롤을 아래로
-    elements.debugLog.scrollTop = elements.debugLog.scrollHeight;
-    
-    // 콘솔에도 출력
-    console.log(`[${type.toUpperCase()}] ${message}`);
+    // 버튼 표시
+    if (state.chapters.size > 0) {
+        elements.downloadAllBtn.classList.remove('hidden');
+        elements.clearAllBtn.classList.remove('hidden');
+    }
 }
 
-// 개별 회차 다운로드
-function downloadChapter(chapter) {
-    const filename = `제${chapter.num}화_${new Date().toISOString().slice(0, 10)}.txt`;
-    const content = formatChapterForDownload(chapter);
-    downloadFile(filename, content);
-    showNotification(`제${chapter.num}화가 다운로드되었습니다.`, 'success');
+// 글자수 업데이트
+function updateCharCount(text) {
+    if (!elements.charCount) return;
+    const count = text ? text.length : 0;
+    const countSpan = elements.charCount.querySelector('span');
+    if (countSpan) {
+        countSpan.textContent = count.toLocaleString();
+    }
 }
 
-// 전체 회차 다운로드
+// 회차 표시
+function displayChapter(chapterNumber) {
+    const chapter = state.chapters.get(chapterNumber);
+    if (!chapter) return;
+    
+    state.currentChapter = chapterNumber;
+    
+    // 목록에서 활성화 표시
+    document.querySelectorAll('.chapter-item').forEach(item => {
+        item.classList.remove('active');
+        if (parseInt(item.dataset.chapter) === chapterNumber) {
+            item.classList.add('active');
+        }
+    });
+    
+    // 뷰어 업데이트
+    elements.viewerTitle.textContent = chapter.title;
+    elements.viewerActions.classList.remove('hidden');
+    
+    // 글자수 업데이트
+    updateCharCount(chapter.content);
+    
+    // 내용 표시
+    // 에디터와 뷰 전환: 에디터 표시, 기존 뷰 숨김
+    elements.chapterContent.classList.add('hidden');
+    elements.editor.classList.remove('hidden');
+    ensureEditorReady().then(() => {
+        if (window.monaco && window.monacoEditor) {
+            window.monacoEditor.setValue(chapter.content || '');
+            // 에디터 변경 시 실시간 글자수 업데이트
+            window.monacoEditor.onDidChangeModelContent(() => {
+                updateCharCount(window.monacoEditor.getValue());
+            });
+        }
+    });
+    
+    // 댓글 표시 제거 (기능 비활성화)
+    elements.commentsPanel.classList.add('hidden');
+}
+
+// 내용 포맷팅
+function formatContent(content) {
+    return content
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line)
+        .map(line => `<p>${line}</p>`)
+        .join('\n');
+}
+
+// Monaco Editor 초기화
+function setupEditor() {
+    if (!elements.editor) return;
+    // AMD loader 로드 후 require 사용
+    const waitLoader = () => new Promise(resolve => {
+        const check = () => {
+            if (window.require) return resolve();
+            setTimeout(check, 100);
+        };
+        check();
+    });
+    waitLoader().then(() => {
+        window.require(['vs/editor/editor.main'], function () {
+            window.monacoEditor = monaco.editor.create(elements.editor, {
+                value: '',
+                language: 'markdown',
+                theme: 'vs',
+                wordWrap: 'on',
+                minimap: { enabled: false },
+                fontSize: 15,
+                lineHeight: 24,
+                automaticLayout: true,
+                scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12 }
+            });
+        });
+    });
+}
+
+function ensureEditorReady() {
+    return new Promise(resolve => {
+        const check = () => {
+            if (window.monacoEditor) return resolve();
+            setTimeout(check, 100);
+        };
+        check();
+    });
+}
+
+// 에디터 내용 저장 -> state와 localStorage 반영
+function saveEditorContent() {
+    if (!state.currentChapter) {
+        showToast('편집할 회차가 없습니다', 'warning');
+        return;
+    }
+    ensureEditorReady().then(() => {
+        const content = window.monacoEditor ? window.monacoEditor.getValue() : '';
+        const chapter = state.chapters.get(state.currentChapter);
+        if (!chapter) return;
+        const updated = { ...chapter, content, updatedAt: new Date().toISOString() };
+        state.chapters.set(state.currentChapter, updated);
+        const savedChapters = JSON.parse(localStorage.getItem('webnovel_chapters') || '{}');
+        savedChapters[state.currentChapter] = updated;
+        localStorage.setItem('webnovel_chapters', JSON.stringify(savedChapters));
+        addLog('변경사항 저장됨');
+        showToast('저장 완료', 'success');
+    });
+}
+
+// 댓글 표시 (기능 비활성화)
+function displayComments(comments) {
+    // 댓글 기능이 비활성화되었습니다
+}
+
+// 저장된 회차 불러오기
+function loadSavedChapters() {
+    console.log('💿 로컬스토리지에서 챕터 로드 시작');  // 디버그용
+    const savedChapters = localStorage.getItem('webnovel_chapters');
+    if (!savedChapters) {
+        console.log('❌ 저장된 챕터 없음');
+        return;
+    }
+    
+    try {
+        const chapters = JSON.parse(savedChapters);
+        console.log('📂 로드된 챕터 객체:', chapters);  // 디버그용
+        
+        Object.values(chapters).forEach(chapter => {
+            state.chapters.set(chapter.number, chapter);
+        });
+        
+        console.log('✅ 챕터 로드 완료, 총 개수:', state.chapters.size);  // 디버그용
+        renderRunTree();
+    } catch (error) {
+        console.error('저장된 회차 로드 실패:', error);
+    }
+}
+
+// 전체 다운로드
 function downloadAllChapters() {
-    const filename = `전체회차_${new Date().toISOString().slice(0, 10)}.txt`;
-    let content = '=== AI 웹소설 생성기 - 전체 회차 ===\n\n';
+    if (state.chapters.size === 0) {
+        showToast('다운로드할 회차가 없습니다', 'warning');
+        return;
+    }
     
-    chapterList.forEach((chapter, idx) => {
-        content += formatChapterForDownload(chapter);
-        if (idx < chapterList.length - 1) {
-            content += '\n\n' + '='.repeat(50) + '\n\n';
+    const sortedChapters = Array.from(state.chapters.values())
+        .sort((a, b) => a.number - b.number);
+    
+    let content = '# AI 생성 웹소설\n\n';
+    
+    sortedChapters.forEach(chapter => {
+        content += `## ${chapter.title}\n\n`;
+        content += chapter.content + '\n\n';
+        content += '---\n\n';
+    });
+    
+    downloadText(content, 'webnovel_all_chapters.txt');
+    showToast('전체 회차 다운로드 완료', 'success');
+}
+
+// 검색/정렬/밀집 뷰 토글
+function toggleDensity() {
+    state.ui.dense = !state.ui.dense;
+    elements.densityToggle.textContent = state.ui.dense ? '넓게' : '밀집';
+    if (state.ui.dense) {
+        elements.chapterList.classList.add('chapter-list-dense');
+    } else {
+        elements.chapterList.classList.remove('chapter-list-dense');
+    }
+}
+
+function filterAndRenderChapterList() {
+    console.log('🔄 회차 목록 렌더링, 총 챕터 수:', state.chapters.size);  // 디버그용
+
+    // elements.chapterList 확인
+    if (!elements.chapterList) {
+        console.error('❌ chapterList 요소가 없습니다!');
+        return;
+    }
+    
+    const q = (elements.chapterSearch?.value || '').trim().toLowerCase();
+    const sort = elements.chapterSort?.value || 'number_asc';
+    state.ui.query = q;
+    state.ui.sort = sort;
+    
+    const chapters = Array.from(state.chapters.values());
+    console.log('📚 렌더링할 챕터들:', chapters);  // 디버그용
+    const filtered = q
+        ? chapters.filter(ch => `${ch.title} ${ch.content}`.toLowerCase().includes(q))
+        : chapters;
+    
+    const sorted = filtered.sort((a, b) => {
+        switch (sort) {
+            case 'number_desc': return b.number - a.number;
+            case 'updated_desc': return (new Date(b.updatedAt || b.createdAt || 0)) - (new Date(a.updatedAt || a.createdAt || 0));
+            case 'title_asc': return (a.title || '').localeCompare(b.title || '');
+            case 'number_asc':
+            default: return a.number - b.number;
         }
     });
     
-    downloadFile(filename, content);
-    showNotification(`전체 ${chapterList.length}개 회차가 다운로드되었습니다.`, 'success');
+    // 렌더
+    elements.chapterList.innerHTML = '';
+    if (sorted.length === 0) {
+        elements.chapterList.innerHTML = `
+            <div class="text-center text-gray-400 py-8">
+                <p class="text-sm">검색 결과가 없습니다</p>
+            </div>
+        `;
+        return;
+    }
+    sorted.forEach(addChapterItemElement);
 }
 
-// 다운로드용 회차 포맷
-function formatChapterForDownload(chapter) {
-    let content = '';
-    content += `제${chapter.num}화\n`;
-    content += `생성일시: ${new Date(chapter.created_at).toLocaleString('ko-KR')}\n`;
-    content += `글자수: ${chapter.length.toLocaleString()}자\n`;
-    content += '-'.repeat(50) + '\n\n';
-    content += chapter.text;
-    return content;
+function addChapterItemElement(chapter) {
+    const item = document.createElement('div');
+    item.className = 'chapter-item completed group flex items-center justify-between';
+    item.dataset.chapter = chapter.number;
+    item.setAttribute('tabindex', '0');
+    item.innerHTML = `
+        <div class="chapter-item-header">
+            <div class="chapter-item-title">${chapter.title}</div>
+        </div>
+        <div class="chapter-item-actions">
+            <button class="chapter-action" title="편집" data-action="edit">✏️</button>
+            <button class="chapter-action" title="삭제" data-action="delete">🗑️</button>
+        </div>
+    `;
+    item.addEventListener('click', (e) => {
+        // 액션 버튼 클릭은 목록 선택으로 처리하지 않음
+        const action = e.target?.dataset?.action;
+        if (action === 'edit') {
+            displayChapter(chapter.number);
+            return;
+        }
+        if (action === 'delete') {
+            confirmAndDeleteChapter(chapter.number);
+            e.stopPropagation();
+            return;
+        }
+        displayChapter(chapter.number);
+    });
+    item.addEventListener('keydown', (e) => { if (e.key === 'Enter') displayChapter(chapter.number); });
+    elements.chapterList.appendChild(item);
 }
 
-// 파일 다운로드 헬퍼
-function downloadFile(filename, content) {
+// 회차 삭제 확인 모달 없이 브라우저 confirm 사용
+function confirmAndDeleteChapter(chapterNumber) {
+    const chapter = state.chapters.get(chapterNumber);
+    if (!chapter) return;
+    if (!confirm(`정말 삭제할까요? (${chapter.title})\n이 작업은 되돌릴 수 없습니다.`)) return;
+    // 상태/스토리지에서 삭제
+    state.chapters.delete(chapterNumber);
+    const savedChapters = JSON.parse(localStorage.getItem('webnovel_chapters') || '{}');
+    delete savedChapters[chapterNumber];
+    localStorage.setItem('webnovel_chapters', JSON.stringify(savedChapters));
+    // UI 갱신
+    renderRunTree();
+    if (state.currentChapter === chapterNumber) {
+        state.currentChapter = null;
+        elements.viewerTitle.textContent = '회차를 선택하세요';
+        elements.viewerActions.classList.add('hidden');
+        elements.editor.classList.add('hidden');
+        elements.chapterContent.classList.remove('hidden');
+    }
+    showToast('회차가 삭제되었습니다', 'success');
+}
+
+// 뷰어 상단 삭제 버튼 핸들러 바인딩
+document.addEventListener('DOMContentLoaded', () => {
+    const deleteBtn = document.getElementById('delete-btn');
+    if (deleteBtn) {
+        deleteBtn.addEventListener('click', () => {
+            if (!state.currentChapter) {
+                showToast('삭제할 회차가 없습니다', 'warning');
+        return;
+    }
+            confirmAndDeleteChapter(state.currentChapter);
+        });
+    }
+});
+
+// 현재 회차 다운로드
+function downloadCurrentChapter() {
+    if (!state.currentChapter) return;
+    
+    const chapter = state.chapters.get(state.currentChapter);
+    if (!chapter) return;
+    
+    const content = `${chapter.title}\n\n${chapter.content}`;
+    downloadText(content, `webnovel_chapter_${chapter.number}.txt`);
+    showToast(`${chapter.title} 다운로드 완료`, 'success');
+}
+
+// 현재 회차 복사
+function copyCurrentChapter() {
+    if (!state.currentChapter) return;
+    
+    const chapter = state.chapters.get(state.currentChapter);
+    if (!chapter) return;
+    
+    const content = `${chapter.title}\n\n${chapter.content}`;
+    navigator.clipboard.writeText(content).then(() => {
+        showToast('클립보드에 복사되었습니다', 'success');
+    }).catch(() => {
+        showToast('복사 실패', 'error');
+    });
+}
+
+// 전체 삭제
+function clearAllChapters() {
+    if (!confirm('모든 회차를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.')) {
+        return;
+    }
+    
+    state.chapters.clear();
+    state.currentChapter = null;
+    localStorage.removeItem('webnovel_chapters');
+    
+    // UI 초기화
+    elements.chapterList.innerHTML = `
+        <div class="text-center text-gray-400 py-8">
+            <p class="text-sm">생성된 회차가 여기에 표시됩니다</p>
+        </div>
+    `;
+    
+    elements.viewerTitle.textContent = '회차를 선택하세요';
+    elements.viewerActions.classList.add('hidden');
+    elements.chapterContent.innerHTML = `
+        <div class="text-gray-400 text-center py-20">
+            <svg class="w-24 h-24 mx-auto mb-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+            </svg>
+            <p class="text-lg">왼쪽 목록에서 회차를 선택하거나</p>
+            <p class="text-lg">오른쪽에서 새 회차를 생성하세요</p>
+        </div>
+    `;
+    
+    elements.downloadAllBtn.classList.add('hidden');
+    elements.clearAllBtn.classList.add('hidden');
+    elements.commentsPanel.classList.add('hidden');
+    
+    showToast('모든 회차가 삭제되었습니다', 'info');
+}
+
+// 백그라운드 작업 확인
+async function checkPendingTasks() {
+    if (!state.clientId) return;
+    
+    try {
+        const response = await fetch(`/api/tasks/${state.clientId}`);
+        if (response.ok) {
+            const data = await response.json();
+            if (data.status === 'running') {
+                // 백그라운드 작업이 진행 중
+                state.isGenerating = true;
+                updateConnectionStatus('백그라운드 작업 진행중...', 'connecting');
+                
+                // 주기적으로 상태 확인
+                setTimeout(checkPendingTasks, 3000);
+            }
+        }
+    } catch (error) {
+        console.error('백그라운드 작업 확인 실패:', error);
+    }
+}
+
+// 작품 정보 업데이트
+function updateNovelInfo(metadata) {
+    if (metadata.title) {
+        elements.novelTitle.textContent = metadata.title;
+    }
+    if (metadata.summary) {
+        elements.novelSummary.textContent = metadata.summary;
+    }
+    elements.novelInfo.classList.remove('hidden');
+}
+
+// 진행률 업데이트
+function updateOverallProgress(percent, status) {
+    elements.overallStatus.textContent = status;
+    elements.overallPercent.textContent = `${Math.round(percent)}%`;
+    elements.overallProgressBar.style.width = `${percent}%`;
+}
+
+function updateStepProgress(percent, stepName) {
+    elements.currentStep.textContent = stepName || '준비중...';
+    elements.stepPercent.textContent = `${Math.round(percent)}%`;
+    elements.stepProgressBar.style.width = `${percent}%`;
+}
+
+// 로그 추가
+function addLog(message, type = 'info') {
+    const time = new Date().toLocaleTimeString('ko-KR', { 
+        hour: '2-digit', 
+        minute: '2-digit', 
+        second: '2-digit' 
+    });
+    
+    const entry = document.createElement('div');
+    entry.className = `log-entry ${type}`;
+    entry.innerHTML = `<span class="log-time">${time}</span><span class="log-message">${message}</span>`;
+    
+    elements.generationLog.appendChild(entry);
+    elements.generationLog.scrollTop = elements.generationLog.scrollHeight;
+}
+
+// 토스트 알림
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `
+        <div class="toast-header">
+            <div class="toast-title">${getToastTitle(type)}</div>
+            <div class="toast-close" onclick="this.parentElement.parentElement.remove()">×</div>
+        </div>
+        <div class="toast-message">${message}</div>
+    `;
+    
+    container.appendChild(toast);
+    
+    // 5초 후 자동 제거
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+    }, 5000);
+}
+
+function getToastTitle(type) {
+    const titles = {
+        'success': '성공',
+        'error': '오류',
+        'warning': '경고',
+        'info': '알림'
+    };
+    return titles[type] || '알림';
+}
+
+// WebSocket 메시지 전송
+function sendMessage(data) {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify(data));
+    } else {
+        showToast('서버와 연결이 끊어졌습니다. 재연결 중...', 'error');
+    }
+}
+
+// 텍스트 다운로드
+function downloadText(content, filename) {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -816,300 +1766,61 @@ function downloadFile(filename, content) {
     URL.revokeObjectURL(url);
 }
 
-// 로컬 스토리지에 회차 저장
-function saveChaptersToStorage() {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(chapterList));
-        log('회차 목록이 로컬에 저장되었습니다.');
-    } catch (e) {
-        log('로컬 스토리지 저장 실패: ' + e.message, 'error');
+// 서술 시점 관리
+function setNarrationMode(mode) {
+    const allowed = new Set(['first_person','third_person_limited']);
+    if (!allowed.has(mode)) mode = 'third_person_limited'; // 기본값으로 보정
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    if (state.currentRunId) {
+        const run = runs[state.currentRunId] || { id: state.currentRunId };
+        run.narration = mode;
+        runs[state.currentRunId] = run;
+        localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+        apiPatchRun(state.currentRunId, { narration: mode });
     }
-}
-
-// 로컬 스토리지에서 회차 로드
-function loadChaptersFromStorage() {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-            chapterList = JSON.parse(stored);
-            updateChapterList();
-            log(`로컬 스토리지에서 ${chapterList.length}개의 회차를 불러왔습니다.`);
-        }
-    } catch (e) {
-        log('로컬 스토리지 로드 실패: ' + e.message, 'error');
-        chapterList = [];
-    }
-}
-
-// 로컬 스토리지에 요약 저장
-function saveSummariesToStorage() {
-    try {
-        localStorage.setItem(SUMMARIES_STORAGE_KEY, JSON.stringify(chapterSummaries));
-        log('회차 요약이 로컬에 저장되었습니다.');
-    } catch (e) {
-        log('요약 저장 실패: ' + e.message, 'error');
-    }
-}
-
-// 로컬 스토리지에서 요약 로드
-function loadSummariesFromStorage() {
-    try {
-        const stored = localStorage.getItem(SUMMARIES_STORAGE_KEY);
-        if (stored) {
-            chapterSummaries = JSON.parse(stored);
-            log(`로컬 스토리지에서 ${Object.keys(chapterSummaries).length}개의 요약을 불러왔습니다.`);
-        }
-    } catch (e) {
-        log('요약 로드 실패: ' + e.message, 'error');
-        chapterSummaries = {};
-    }
-}
-
-// 이전 회차들의 요약 가져오기
-function getPreviousSummaries(currentNum) {
-    let summaries = [];
-    for (let i = 1; i < currentNum; i++) {
-        if (chapterSummaries[i]) {
-            summaries.push(`[제${i}화 요약]\n${chapterSummaries[i]}`);
-        }
-    }
-    return summaries.join('\n\n');
-}
-
-// 연속 생성 시작
-function startBatchGeneration() {
-    const startNum = parseInt(elements.startChapterNum.value) || 1;
-    
-    // 연속 생성을 위한 회차 목록 초기화
-    batchChapters = [];
-    for (let i = 0; i < batchSize; i++) {
-        batchChapters.push({
-            num: startNum + i,
-            status: 'waiting', // waiting, generating, completed, error
-            text: '',
-            startTime: null,
-            endTime: null
+    // 버튼 UI 상태
+    if (elements.narrationOptions) {
+        elements.narrationOptions.querySelectorAll('button[data-narration]').forEach(b => {
+            const active = b.dataset.narration === mode;
+            b.classList.toggle('bg-blue-600', active);
+            b.classList.toggle('text-white', active);
+            b.classList.toggle('border-blue-600', active);
+            b.classList.toggle('bg-white', !active);
         });
     }
-    
-    currentBatchIndex = 0;
-    stopRequested = false;
-    
-    // UI 업데이트
-    updateButtons();
-    showBatchUI();
-    updateBatchProgress();
-    
-    // 첫 번째 회차 생성 시작
-    generateNextChapter();
 }
 
-// 다음 회차 생성
-function generateNextChapter() {
-    // 중지 요청 확인
-    if (stopRequested) {
-        completeBatchGeneration();
-        return;
+function getNarrationMode() {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = state.currentRunId && runs[state.currentRunId];
+    return (run && run.narration) || 'third_person_limited';
+}
+
+// 프롬프트 모드 관리
+function setPromptMode(mode) {
+    const allowed = new Set(['comprehensive','master_plus_edit']);
+    if (!allowed.has(mode)) mode = 'comprehensive'; // 기본값으로 보정
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    if (state.currentRunId) {
+        const run = runs[state.currentRunId] || { id: state.currentRunId };
+        run.promptMode = mode;
+        runs[state.currentRunId] = run;
+        localStorage.setItem('webnovel_runs', JSON.stringify(runs));
+        apiPatchRun(state.currentRunId, { promptMode: mode });
     }
-    
-    if (currentBatchIndex >= batchChapters.length) {
-        // 모든 회차 생성 완료
-        completeBatchGeneration();
-        return;
+    if (elements.promptModeOptions) {
+        elements.promptModeOptions.querySelectorAll('button[data-prompt-mode]').forEach(b => {
+            const active = b.dataset.promptMode === mode;
+            b.classList.toggle('bg-blue-600', active);
+            b.classList.toggle('text-white', active);
+            b.classList.toggle('border-blue-600', active);
+            b.classList.toggle('bg-white', !active);
+        });
     }
-    
-    const chapter = batchChapters[currentBatchIndex];
-    chapter.status = 'generating';
-    chapter.startTime = Date.now();
-    
-    updateBatchProgress();
-    
-    // 자동 생성된 이전 회차들의 요약 사용
-    let prevSummary = getPreviousSummaries(chapter.num);
-    
-    // 자동 요약이 없으면 사용자 입력 사용
-    if (!prevSummary && elements.prevSummary.value.trim()) {
-        prevSummary = elements.prevSummary.value.trim();
-    }
-    
-    const payload = {
-        concept: elements.conceptInput.value.trim(),
-        model: elements.modelSelect.value,
-        chapter_num: chapter.num,
-        prev_summary: prevSummary,
-        feedback: null
-    };
-    
-    ws.send(JSON.stringify({
-        type: 'generate',
-        payload: payload
-    }));
-    
-    log(`연속 생성: 제${chapter.num}화 시작 (${currentBatchIndex + 1}/${batchSize})`);
 }
 
-// 배치 UI 표시
-function showBatchUI() {
-    elements.batchGenerationStatus.classList.remove('hidden');
-    elements.singleGenerationStatus.classList.add('hidden');
-    
-    // 회차 카드 생성
-    elements.batchChaptersGrid.innerHTML = '';
-    batchChapters.forEach((chapter, idx) => {
-        const card = createChapterCard(chapter, idx);
-        elements.batchChaptersGrid.appendChild(card);
-    });
-}
-
-// 회차 카드 생성
-function createChapterCard(chapter, idx) {
-    const card = document.createElement('div');
-    card.id = `batch-chapter-${idx}`;
-    card.className = 'p-3 rounded-lg border-2 text-center transition-all';
-    
-    // 상태에 따른 스타일
-    if (chapter.status === 'waiting') {
-        card.className += ' border-gray-300 bg-gray-50';
-    } else if (chapter.status === 'generating') {
-        card.className += ' border-blue-500 bg-blue-50 animate-pulse';
-    } else if (chapter.status === 'completed') {
-        card.className += ' border-green-500 bg-green-50';
-    } else if (chapter.status === 'error') {
-        card.className += ' border-red-500 bg-red-50';
-    }
-    
-    card.innerHTML = `
-        <div class="font-semibold text-sm">제${chapter.num}화</div>
-        <div class="text-xs mt-1">${getStatusText(chapter.status)}</div>
-    `;
-    
-    return card;
-}
-
-// 상태 텍스트 반환
-function getStatusText(status) {
-    const statusMap = {
-        'waiting': '대기 중',
-        'generating': '생성 중...',
-        'completed': '완료',
-        'error': '오류'
-    };
-    return statusMap[status] || status;
-}
-
-// 배치 진행 상황 업데이트
-function updateBatchProgress() {
-    const completed = batchChapters.filter(ch => ch.status === 'completed').length;
-    const progress = (completed / batchSize) * 100;
-    
-    elements.progressBar.style.width = progress + '%';
-    elements.progressPercent.textContent = Math.round(progress) + '%';
-    elements.statusMessage.textContent = `${completed}/${batchSize} 회차 완료`;
-    
-    // 각 카드 업데이트
-    batchChapters.forEach((chapter, idx) => {
-        const card = document.getElementById(`batch-chapter-${idx}`);
-        if (card) {
-            // 카드 내용 업데이트
-            card.className = 'p-3 rounded-lg border-2 text-center transition-all';
-            
-            if (chapter.status === 'waiting') {
-                card.className += ' border-gray-300 bg-gray-50';
-            } else if (chapter.status === 'generating') {
-                card.className += ' border-blue-500 bg-blue-50 animate-pulse';
-            } else if (chapter.status === 'completed') {
-                card.className += ' border-green-500 bg-green-50';
-            } else if (chapter.status === 'error') {
-                card.className += ' border-red-500 bg-red-50';
-            }
-            
-            card.innerHTML = `
-                <div class="font-semibold text-sm">제${chapter.num}화</div>
-                <div class="text-xs mt-1">${getStatusText(chapter.status)}</div>
-                ${chapter.status === 'completed' ? `<div class="text-xs text-gray-600">${chapter.text.length.toLocaleString()}자</div>` : ''}
-            `;
-        }
-    });
-}
-
-// 회차 내용 요약
-function summarizeChapter(text) {
-    // 간단한 요약: 처음 500자 + 마지막 500자
-    if (text.length <= 1000) {
-        return text;
-    }
-    return text.substring(0, 500) + '...\n\n...' + text.substring(text.length - 500);
-}
-
-// 배치 생성 완료
-function completeBatchGeneration() {
-    isGenerating = false;
-    batchGenerationMode = false;
-    updateButtons();
-    
-    const successCount = batchChapters.filter(ch => ch.status === 'completed').length;
-    showNotification(`연속 생성 완료! ${successCount}/${batchSize}개 회차 성공`, 'success');
-    log(`연속 생성 완료: ${successCount}/${batchSize}개 성공`);
-    
-    // 단일 생성 UI로 복귀
-    setTimeout(() => {
-        elements.batchGenerationStatus.classList.add('hidden');
-        elements.singleGenerationStatus.classList.remove('hidden');
-    }, 3000);
-}
-
-// 생성 중지
-function stopGeneration() {
-    if (!isGenerating) return;
-    
-    stopRequested = true;
-    
-    // 서버에 중지 요청
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-            type: 'stop',
-            payload: { client_id: clientId }
-        }));
-    }
-    
-    log('생성 중지 요청됨', 'warning');
-    showNotification('생성 중지를 요청했습니다...', 'warning');
-}
-
-// 중지 처리
-function handleStopped(payload) {
-    isGenerating = false;
-    batchGenerationMode = false;
-    stopRequested = false;
-    
-    // UI 초기화
-    resetGenerationUI();
-    
-    log('생성이 중지되었습니다.', 'warning');
-    showNotification('생성이 중지되었습니다.', 'warning');
-}
-
-// 생성 UI 초기화
-function resetGenerationUI() {
-    isGenerating = false;
-    stopRequested = false;
-    
-    // 버튼 상태 복원
-    updateButtons();
-    
-    // 진행률 초기화
-    elements.progressBar.style.width = '0%';
-    elements.progressPercent.textContent = '0%';
-    elements.statusMessage.textContent = '중지됨';
-    elements.elapsedTime.textContent = '0초';
-    elements.remainingTime.textContent = '-';
-    
-    // 배치 생성 중이었다면 UI 복귀
-    if (batchGenerationMode) {
-        batchGenerationMode = false;
-        setTimeout(() => {
-            elements.batchGenerationStatus.classList.add('hidden');
-            elements.singleGenerationStatus.classList.remove('hidden');
-        }, 1000);
-    }
+function getPromptMode() {
+    const runs = JSON.parse(localStorage.getItem('webnovel_runs') || '{}');
+    const run = state.currentRunId && runs[state.currentRunId];
+    return (run && run.promptMode) || 'comprehensive';
 }

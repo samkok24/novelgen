@@ -18,9 +18,10 @@ from config.settings import (
 
 
 class ChapterPipeline:
-    def __init__(self, ai_client, model: str):
+    def __init__(self, ai_client, model: str, temperatures: Optional[dict] = None):
         self.ai_client = ai_client
         self.model = model
+        self.temperatures = temperatures or {}
         self.steps: List[str] = [""] * 16
         self.step_times: List[float] = []
         self.start_time = 0
@@ -33,7 +34,8 @@ class ChapterPipeline:
         prev_summary: str = "",
         feedback: str = "",
         session_id: str = "",
-        generation_sessions: dict = None
+        generation_sessions: dict = None,
+        macro_context: dict = None
     ) -> AsyncGenerator[PipelineStatus, None]:
         """
         회차 생성 파이프라인 실행
@@ -101,18 +103,22 @@ class ChapterPipeline:
             try:
                 # 각 단계별 처리
                 if idx == 0:  # 컨셉 정리
-                    self.steps[0] = await self.ai_client.chat("concept_refiner", concept, self.model)
+                    self.steps[0] = await self.ai_client.chat("concept_refiner", concept, self.model, temperatures=self.temperatures)
+                    step_statuses[0].result = self.steps[0]
                     
                 elif idx == 1:  # 세계관 설계
-                    self.steps[1] = await self.ai_client.chat("world_builder", self.steps[0], self.model)
+                    self.steps[1] = await self.ai_client.chat("world_builder", self.steps[0], self.model, temperatures=self.temperatures)
+                    step_statuses[1].result = self.steps[1]
                     
                 elif idx == 2:  # 캐릭터 설계
                     character_prompt = f"{self.steps[0]}\n\n{self.steps[1]}"
-                    self.steps[2] = await self.ai_client.chat("character_designer", character_prompt, self.model)
+                    self.steps[2] = await self.ai_client.chat("character_designer", character_prompt, self.model, temperatures=self.temperatures)
+                    step_statuses[2].result = self.steps[2]
                     
                 elif idx == 3:  # 장기 플롯
                     plot_prompt = f"{self.steps[1]}\n\n{self.steps[2]}"
-                    self.steps[3] = await self.ai_client.chat("long_plot_planner", plot_prompt, self.model)
+                    self.steps[3] = await self.ai_client.chat("long_plot_planner", plot_prompt, self.model, temperatures=self.temperatures)
+                    step_statuses[3].result = self.steps[3]
                     
                 elif idx == 4:  # 에피소드 계획
                     # 자동으로 이전 회차들의 요약 가져오기
@@ -125,15 +131,18 @@ class ChapterPipeline:
                     if auto_summaries:
                         ep_prompt += f"\n\n[이전 회차 요약]\n{auto_summaries}"
                     ep_prompt += f"\n\n제{chapter_num}화의 에피소드를 계획해주세요."
-                    self.steps[4] = await self.ai_client.chat("episode_planner", ep_prompt, self.model)
+                    self.steps[4] = await self.ai_client.chat("episode_planner", ep_prompt, self.model, temperatures=self.temperatures)
+                    step_statuses[4].result = self.steps[4]
                     
                 elif idx == 5:  # 장면 설계
                     scene_prompt = f"{self.steps[4]}\n\n제{chapter_num}화의 상세한 장면 구성을 설계해주세요."
-                    self.steps[5] = await self.ai_client.chat("scene_designer", scene_prompt, self.model)
+                    self.steps[5] = await self.ai_client.chat("scene_designer", scene_prompt, self.model, temperatures=self.temperatures)
+                    step_statuses[5].result = self.steps[5]
                     
                 elif idx == 6:  # 템포 조절
                     pacing_prompt = f"{self.steps[5]}\n\n제{chapter_num}화의 템포와 리듬을 최적화해주세요."
-                    self.steps[6] = await self.ai_client.chat("pacing_controller", pacing_prompt, self.model)
+                    self.steps[6] = await self.ai_client.chat("pacing_controller", pacing_prompt, self.model, temperatures=self.temperatures)
+                    step_statuses[6].result = self.steps[6]
                     
                 elif idx == 7:  # 회차 작성
                     if is_regeneration:
@@ -150,7 +159,7 @@ class ChapterPipeline:
 **필수 분량: 5,500자~6,500자** (절대 범위 초과 금지!)
 
 ⚠️ 중요: 회차 번호를 본문에 직접 쓰지 마세요! 본문 내용만 작성하세요.
-⚠️ 6,500자를 초과하면 텍스트가 잘립니다!"""
+"""
                     else:
                         chapter_prompt = f"""{self.steps[6]}
 
@@ -165,7 +174,7 @@ class ChapterPipeline:
 
 ⚠️ 중요: 회차 번호를 본문에 직접 쓰지 마세요! 본문 내용만 작성하세요."""
                     
-                    chapter_txt = await self.ai_client.chat("chapter_writer", chapter_prompt, self.model)
+                    chapter_txt = await self.ai_client.chat("chapter_writer", chapter_prompt, self.model, temperatures=self.temperatures)
                     
                     # 회차 번호 제거 (혹시 AI가 추가했을 경우)
                     chapter_txt = re.sub(r'^\s*\[?제?\d+화\]?\s*[:：\-]?\s*[^\n]*?\n', '', chapter_txt, count=1)
@@ -174,53 +183,53 @@ class ChapterPipeline:
                     
                     # 회차 번호 추가
                     chapter_txt = f"[제{chapter_num}화]\n\n{chapter_txt}"
-                    self.steps[7] = f"📄 {chapter_num}화 생성 완료"
+                    # 백엔드 후처리로 서식 강제 교정
+                    chapter_txt = self._postprocess_text(chapter_txt)
+                    self.steps[7] = chapter_txt  # 전체 텍스트 저장
+                    step_statuses[7].result = f"📄 {chapter_num}화 생성 완료 ({len(chapter_txt):,}자)"
                     
                 elif idx == 8:  # 연결성 검사
-                    self.steps[8] = await self.ai_client.chat("continuity_checker", chapter_txt, self.model)
+                    self.steps[8] = await self.ai_client.chat("continuity_checker", chapter_txt, self.model, temperatures=self.temperatures)
+                    step_statuses[8].result = self.steps[8]
                     
                 elif idx == 9:  # 설정 검사
-                    self.steps[9] = await self.ai_client.chat("setting_guard", chapter_txt, self.model)
+                    self.steps[9] = await self.ai_client.chat("setting_guard", chapter_txt, self.model, temperatures=self.temperatures)
+                    step_statuses[9].result = self.steps[9]
                     
                 elif idx == 10:  # 포맷 검사
-                    self.steps[10] = await self.ai_client.chat("format_checker", chapter_txt, self.model)
+                    self.steps[10] = await self.ai_client.chat("format_checker", chapter_txt, self.model, temperatures=self.temperatures)
+                    step_statuses[10].result = self.steps[10]
                     
                 elif idx == 11:  # 복선 관리
-                    self.steps[11] = await self.ai_client.chat("foreshadowing_manager", chapter_txt, self.model)
+                    self.steps[11] = await self.ai_client.chat("foreshadowing_manager", chapter_txt, self.model, temperatures=self.temperatures)
+                    step_statuses[11].result = self.steps[11]
                     
-                elif idx == 12:  # 댓글 수집
-                    reviews = await self._collect_reviews(chapter_txt)
-                    self.steps[12] = "리뷰어 평가 수집 완료"
+                elif idx == 12:  # 댓글 수집 (건너뛰기)
+                    # 댓글 기능 비활성화
+                    self.steps[12] = "댓글 수집 건너뛰기"
+                    step_statuses[12].result = "댓글 수집 건너뛰기"
                     
-                elif idx == 13:  # 댓글 분석
-                    quality_score = self._analyze_quality(self.steps[8:11])
-                    comment_type, positive_reviews, negative_reviews = self._categorize_reviews(reviews, quality_score)
-                    self.steps[13] = f"댓글 유형 분석: {comment_type}"
+                elif idx == 13:  # 댓글 분석 (건너뛰기)
+                    # 댓글 기능 비활성화
+                    self.steps[13] = "댓글 분석 건너뛰기"
+                    step_statuses[13].result = "댓글 분석 건너뛰기"
                     
-                elif idx == 14:  # 댓글 선정
-                    import random
-                    all_reviews = positive_reviews + negative_reviews
-                    random.shuffle(all_reviews)
-                    selected_reviews = all_reviews[:10]
-                    
-                    comments_txt = f"""### 💬 예상 댓글 ({comment_type})
-
----
-
-"""
-                    for review in selected_reviews:
-                        comments_txt += f"{review}\n\n"
-                    comments_txt += "---\n"
-                    
-                    self.steps[14] = "댓글 10개 선정 완료"
+                elif idx == 14:  # 댓글 선정 (건너뛰기)
+                    # 댓글 기능 비활성화
+                    comments_txt = ""
+                    self.steps[14] = []
+                    step_statuses[14].result = "댓글 선정 건너뛰기"
                     
                 elif idx == 15:  # 통합 검토
-                    orch_input = "\n\n".join([f"### {t[0]}\n{c}" for t, c in zip(STEP_TITLES[:15], self.steps[:15])])
-                    self.steps[15] = await self.ai_client.chat("orchestrator", orch_input, self.model)
+                    orch_input = "\n\n".join([f"### {t[0]}\n{c}" for t, c in zip(STEP_TITLES[:15], self.steps[:15]) if isinstance(c, str)])
+                    final_review = await self.ai_client.chat("orchestrator", orch_input, self.model, temperatures=self.temperatures)
+                    self.steps[15] = final_review
+                    step_statuses[15].result = final_review
                 
-                # 단계 완료
+                # 단계 완료 (7단계 이전은 이미 설정했으므로 건너뜀)
                 step_statuses[idx].status = "completed"
-                step_statuses[idx].result = self.steps[idx]
+                if idx >= 7 and not hasattr(step_statuses[idx], 'result'):
+                    step_statuses[idx].result = self.steps[idx] if isinstance(self.steps[idx], str) else str(self.steps[idx])
                 step_statuses[idx].elapsed_time = time.time() - step_start
                 
             except Exception as e:
@@ -246,6 +255,58 @@ class ChapterPipeline:
         
         # 최종 상태 전송
         yield final_status
+
+    def _postprocess_text(self, text: str) -> str:
+        """서식 후처리: 따옴표 내부 개행 제거, 공백 정규화, 문단 간 빈 줄 강제"""
+        import re
+
+        if not text:
+            return text
+
+        # 1) 따옴표 내부 개행/연속 공백 정리 (더 강력하게)
+        def _collapse_within_quotes(pattern: str, s: str) -> str:
+            def repl(m):
+                inner = m.group(1)
+                # 모든 개행과 탭을 공백으로
+                inner = re.sub(r"[\r\n\t]+", " ", inner)
+                # 연속된 공백을 하나로
+                inner = re.sub(r"\s+", " ", inner).strip()
+                return f"{m.group(0)[0]}{inner}{m.group(0)[-1]}"
+            return re.sub(pattern, repl, s, flags=re.DOTALL)
+
+        # 큰따옴표와 작은따옴표 내부 정리
+        text = _collapse_within_quotes(r'"(.*?)"', text)
+        text = _collapse_within_quotes(r"'(.*?)'", text)
+
+        # 2) 따옴표 경계 공백 정리
+        text = re.sub(r'\s+"', ' "', text)
+        text = re.sub(r'"\s+', '" ', text)
+        text = re.sub(r"\s+'", " '", text)
+        text = re.sub(r"'\s+", "' ", text)
+
+        # 3) 대사/지문 사이 빈 줄 강제 (더 정확하게)
+        # "대사" 다음에 바로 지문이 오는 경우
+        text = re.sub(r'(".*?")\s*([^"\n\s\'])', r'\1\n\n\2', text, flags=re.DOTALL)
+        # 지문 다음에 바로 "대사"가 오는 경우
+        text = re.sub(r"([.!?])\s*(\")", r"\1\n\n\2", text)
+        # '생각' 처리
+        text = re.sub(r"('.*?')\s*([^'\n\s\"])", r"\1\n\n\2", text, flags=re.DOTALL)
+        text = re.sub(r"([.!?])\s*(')", r"\1\n\n\2", text)
+
+        # 4) 일반 문장 사이 빈 줄 확보
+        text = re.sub(r'([.!?])(?![\'\"]\s*$)\s+([가-힣A-Za-z])', r'\1\n\n\2', text)
+
+        # 5) 3줄 이상 공백을 2줄로 축소
+        text = re.sub(r'\n{3,}', '\n\n', text)
+
+        # 6) 추가: 따옴표 끝 공백 제거
+        text = re.sub(r'"\s+', '"', text)
+        text = re.sub(r'\s+"', '"', text)
+        text = re.sub(r"'\s+", "'", text)
+        text = re.sub(r"\s+'", "'", text)
+
+        return text.strip()
+    
     
     async def _collect_reviews(self, chapter_txt: str) -> Dict[str, str]:
         """리뷰어 평가 수집 - 통합 호출 방식"""
@@ -386,7 +447,8 @@ class ChapterPipeline:
         summary = await self.ai_client.chat(
             role="chapter_summarizer",
             user_content=chapter_text,
-            model=self.model
+            model=self.model,
+            temperatures=self.temperatures
         )
         self.chapter_summaries[chapter_num] = summary
         return summary

@@ -33,33 +33,40 @@ for provider, models in MODEL_PROVIDERS.items():
 
 DEFAULT_MODEL = "anthropic:claude-opus-4-1-20250805"
 
+# 시리즈 기본 총 회차 (장기 플롯 기준)
+SERIES_TOTAL_CHAPTERS = 200
+
 # 온도 설정
 TEMPERATURE_SETTINGS: Dict[str, float] = {
-    "concept_refiner": 0.7,
-    "world_builder": 0.7,
-    "character_designer": 0.6,
-    "long_plot_planner": 0.3,
-    "episode_planner": 0.4,
-    "scene_designer": 0.6,
-    "pacing_controller": 0.5,
-    "chapter_writer": 0.8,
+    # Strict 프로파일 (md 프롬프트 준수 강화)
+    "concept_refiner": 0.5,
+    "world_builder": 0.5,
+    "character_designer": 0.5,
+    "long_plot_planner": 0.2,
+    "episode_planner": 0.35,
+    "scene_designer": 0.5,
+    "pacing_controller": 0.4,
+    "chapter_writer": 0.5,
     "continuity_checker": 0.2,
-    "setting_guard": 0.2,
-    "format_checker": 0.2,
-    "foreshadowing_manager": 0.4,
+    "setting_guard": 0.1,
+    "format_checker": 0.1,
+    "foreshadowing_manager": 0.3,
+    # 댓글 계열 (현재 비활성)
     "reader_reviewer_cold": 0.5,
-    "reader_reviewer_generous": 0.8,
-    "reader_reviewer_backseat": 0.6,
-    "reader_reviewer_writing": 0.6,
-    "reader_reviewer_character": 0.6,
-    "reader_reviewer_setting": 0.6,
-    "reader_reviewer_emotional": 0.7,
-    "reader_reviewer_pace": 0.5,
-    "reader_reviewer_cliche": 0.5,
-    "reader_reviewer_simple": 0.6,
-    "comment_collector_integrated": 0.7,
-    "chapter_summarizer": 0.3,
-    "orchestrator": 0.3,
+    "reader_reviewer_generous": 0.7,
+    "reader_reviewer_backseat": 0.5,
+    "reader_reviewer_writing": 0.5,
+    "reader_reviewer_character": 0.5,
+    "reader_reviewer_setting": 0.5,
+    "reader_reviewer_emotional": 0.6,
+    "reader_reviewer_pace": 0.4,
+    "reader_reviewer_cliche": 0.4,
+    "reader_reviewer_simple": 0.5,
+    "comment_collector_integrated": 0.6,
+    "chapter_summarizer": 0.2,
+    "orchestrator": 0.2,
+    # 메타데이터(제목/소개) 전용
+    "metadata_generator": 0.2,
 }
 
 # 단계 정보
@@ -104,7 +111,7 @@ BASE_ESTIMATED_TIMES = [
 
 # 모델별 시간 배수
 MODEL_TIME_MULTIPLIER = {
-    "claude-sonnet-4-20250514": 1.5,    # 최고성능 - 50% 더 느림
+    "claude-opus-4-1-20250805": 1.5,    # 최고성능 - 50% 더 느림
     "claude-3-7-sonnet-latest": 1.2,     # 고성능 - 20% 더 느림
     "claude-3-5-sonnet-latest": 1.0      # 일반 - 기준
 }
@@ -119,6 +126,9 @@ MAX_TOKENS_MAP = {
     "long_plot_planner": 3000,
     "episode_planner": 3000,
     "pacing_controller": 2000,
+    "continuity_checker": 1000,
+    "setting_guard": 1000,
+    "format_checker": 1000,
     "foreshadowing_manager": 2000,
     "orchestrator": 2000,
     "comment_collector_integrated": 2000,
@@ -131,9 +141,19 @@ SERVER_HOST = "0.0.0.0"
 SERVER_PORT = 8000
 
 # CORS 설정
+# CORS 설정
 ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:8000",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:8000"
 ]
+
+# 코퍼스 분석 설정
+CORPUS_DIR = os.environ.get('CORPUS_DIR', r'C:\Users\Hongsan\Downloads\noveltext\txt')
+METADATA_XLSX = os.environ.get('METADATA_XLSX', r'C:\Users\Hongsan\Downloads\사신기\metadataset_v2.xlsx')
+CORPUS_MAX_FILES = 100  # 100작품 분석
+CORPUS_CHUNK_CHARS = 20000  # 글자수 제한 없음 (실제로는 큰 값)
+CORPUS_ANALYSIS_PATH = 'data/corpus_analysis.json'  # 분석 결과 저장 경로
+CORPUS_TARGET_GENRES = ['판타지', '현대판타지', '현판']  # 분석 대상 장르
+CORPUS_MAX_CHAPTERS = 25  # 1-25화까지 분석
